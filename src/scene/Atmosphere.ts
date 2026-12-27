@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SolarState } from './SolarLight';
 
 function createSeededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -15,11 +16,14 @@ export class Atmosphere {
   private readonly starUniforms: {
     uTime: { value: number };
     uPixelRatio: { value: number };
+    uStarVisibility: { value: number };
   };
   private readonly horizonUniforms: {
     uTime: { value: number };
   };
   private readonly starPoints: THREE.Points;
+  private keyLight: THREE.DirectionalLight | null = null;
+  private hemiLight: THREE.HemisphereLight | null = null;
 
   constructor(pixelRatio: number) {
     this.group.name = 'NightAtmosphere';
@@ -27,6 +31,7 @@ export class Atmosphere {
     this.starUniforms = {
       uTime: { value: 0 },
       uPixelRatio: { value: pixelRatio },
+      uStarVisibility: { value: 1.0 },
     };
 
     this.horizonUniforms = {
@@ -40,22 +45,41 @@ export class Atmosphere {
 
   private setupLighting(): void {
     const hemiLight = new THREE.HemisphereLight(0x8bb8ed, 0x050811, 0.46);
+    this.hemiLight = hemiLight;
     this.group.add(hemiLight);
 
-    // Cool moonlight key light grazing from NW to sculpt the Carpathian arc and obsidian bevels
     const moonLight = new THREE.DirectionalLight(0xcde2ff, 1.85);
     moonLight.position.set(-12, 14, -10);
+    this.keyLight = moonLight;
     this.group.add(moonLight);
 
-    // Subtle phosphor-cyan coastal rim light from the Black Sea / SE
     const cyanRim = new THREE.DirectionalLight(0x22d3ee, 0.72);
     cyanRim.position.set(14, 7, 10);
     this.group.add(cyanRim);
 
-    // Gentle warm amber nocturnal bounce illuminating the southern plinth & valleys
     const warmFill = new THREE.DirectionalLight(0xf5b742, 0.28);
     warmFill.position.set(-5, 5, 14);
     this.group.add(warmFill);
+  }
+
+  public setSolarState(solar: SolarState): void {
+    const t = Math.min(Math.max((solar.centerSunElevDeg + 5.5) / 13.0, 0), 1);
+    const dayFactor = t * t * (3 - 2 * t);
+    this.starUniforms.uStarVisibility.value = 1.0 - dayFactor * 0.72;
+
+    if (this.hemiLight) {
+      this.hemiLight.intensity = THREE.MathUtils.lerp(0.46, 0.78, dayFactor);
+    }
+    if (this.keyLight) {
+      if (dayFactor > 0.15) {
+        this.keyLight.position.copy(solar.centerSunDir).multiplyScalar(20);
+        this.keyLight.position.y = Math.max(4.5, this.keyLight.position.y);
+        this.keyLight.intensity = THREE.MathUtils.lerp(1.85, 2.35, dayFactor);
+      } else {
+        this.keyLight.position.set(-12, 14, -10);
+        this.keyLight.intensity = 1.85;
+      }
+    }
   }
 
   private createStarfield(): THREE.Points {
@@ -130,6 +154,7 @@ export class Atmosphere {
         }
       `,
       fragmentShader: /* glsl */ `
+        uniform float uStarVisibility;
         varying vec3 vColor;
         varying float vAlpha;
 
@@ -139,7 +164,7 @@ export class Atmosphere {
           if (dist > 0.5) discard;
           float core = smoothstep(0.5, 0.04, dist);
           float glow = pow(core, 2.2);
-          gl_FragColor = vec4(vColor, glow * vAlpha * 0.88);
+          gl_FragColor = vec4(vColor, glow * vAlpha * uStarVisibility * 0.88);
         }
       `,
     });
@@ -189,7 +214,6 @@ export class Atmosphere {
     });
 
     const mesh = new THREE.Mesh(geometry, material);
-    // Seated cleanly beneath the beveled obsidian plinth bottom (y = -0.45)
     mesh.position.y = -0.52;
     mesh.name = 'HorizonAura';
     this.group.add(mesh);

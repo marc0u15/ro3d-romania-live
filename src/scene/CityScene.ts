@@ -87,8 +87,8 @@ export class CityScene {
 
     const baseMat = new THREE.MeshStandardMaterial({
       color: 0x070b14,
-      metalness: 0.34,
-      roughness: 0.36,
+      metalness: 0.06,
+      roughness: 0.86,
     });
     const parksMat = new THREE.MeshStandardMaterial({
       color: 0x08221b,

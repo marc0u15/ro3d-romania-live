@@ -8,10 +8,17 @@ import { CameraController, OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET } from '.
 import { RomaniaMap } from './RomaniaMap';
 import { CityBeacons } from './CityBeacons';
 import { CityScene, type ProjectedSectorLabel } from './CityScene';
+import { WeatherFX } from './WeatherFX';
+import { computeSolarState, type SolarState } from './SolarLight';
 import type { MapLayer } from './MapLayer';
 import { ROMANIAN_CITIES } from '../data/cities';
 import { getCity3DConfig } from '../data/cityRegistry';
 import type { City3DConfig, CityCameraZone, RomanianCity } from '../data/types';
+import {
+  fetchAllCitiesWeather,
+  getBucharestNowParts,
+  type CityWeather,
+} from '../services/weather';
 
 const OBSIDIAN_BG = 0x05070c;
 const FOG_DENSITY = 0.0125;
@@ -24,6 +31,7 @@ export interface HoverTooltipState {
   subtitle: string;
   metaLeft: string;
   metaRight: string;
+  weatherLine?: string;
   badge?: string;
   screenX: number;
   screenY: number;
@@ -39,13 +47,25 @@ export interface StageCallbacks {
   onModeChange?: (mode: SceneMode, cityConfig: City3DConfig | null) => void;
   onTransitionVeil?: (opacity: number) => void;
   onHoverChange?: (tooltip: HoverTooltipState | null) => void;
-  onSelectCityChange?: (city: RomanianCity | null) => void;
+  onSelectCityChange?: (city: RomanianCity | null, weather: CityWeather | undefined) => void;
   onSelectZoneChange?: (zone: CityCameraZone | null) => void;
   onCityLodFrame?: (lod: CityLodHudState) => void;
+  onSolarChange?: (solar: SolarState) => void;
+  onWeatherLoaded?: (weatherMap: ReadonlyMap<string, CityWeather>) => void;
 }
 
 function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function syncUrlHash(slug: string | null): void {
+  const targetHash = slug ? `#${slug}` : '';
+  if (window.location.hash !== targetHash) {
+    const nextUrl = targetHash
+      ? `${window.location.pathname}${window.location.search}${targetHash}`
+      : `${window.location.pathname}${window.location.search}`;
+    window.history.replaceState(null, '', nextUrl);
+  }
 }
 
 export class Stage {
@@ -61,15 +81,20 @@ export class Stage {
   private readonly romaniaMap: RomaniaMap;
   private readonly callbacks: StageCallbacks;
 
-  /** Modular country map overlay layers (Beacons, future WeatherFX / Seismic / Traffic) */
   private readonly countryLayers: MapLayer[] = [];
-  /** Lazy-instantiated 3D city scenes keyed by slug from CITY_3D_REGISTRY */
   private readonly cityScenes = new Map<string, CityScene>();
 
   private cityBeacons: CityBeacons | null = null;
+  private weatherFX: WeatherFX | null = null;
+  private weatherMap: ReadonlyMap<string, CityWeather> = new Map();
+
   private activeCityScene: CityScene | null = null;
   private mode: SceneMode = 'country';
   private isTransitioning = false;
+
+  private isLiveSolar = true;
+  private solarState: SolarState;
+  private liveClockTimerId: number | null = null;
 
   private pointerHoverIndex = -1;
   private externalHoverIndex = -1;
@@ -92,6 +117,7 @@ export class Stage {
   private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: (e: PointerEvent) => void;
   private readonly onPointerLeaveBound: () => void;
+  private readonly onHashChangeBound: () => void;
 
   constructor(container: HTMLElement, callbacks: StageCallbacks = {}) {
     this.container = container;
@@ -147,13 +173,21 @@ export class Stage {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(outputPass);
 
+    // Initialize real LIVE solar state from Europe/Bucharest clock
+    const nowParts = getBucharestNowParts();
+    this.solarState = computeSolarState(nowParts.fractionalHour, true, nowParts);
+
     this.onResizeBound = this.handleResize.bind(this);
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
     this.onPointerDownBound = this.handlePointerDown.bind(this);
     this.onPointerUpBound = this.handlePointerUp.bind(this);
     this.onPointerLeaveBound = this.handlePointerLeave.bind(this);
+    this.onHashChangeBound = () => {
+      void this.applyDeepLinkHash(window.location.hash);
+    };
 
     window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('hashchange', this.onHashChangeBound);
     this.renderer.domElement.addEventListener('pointermove', this.onPointerMoveBound);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDownBound);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUpBound);
@@ -167,8 +201,42 @@ export class Stage {
     this.cityBeacons = new CityBeacons(ROMANIAN_CITIES, terrainMesh);
     this.scene.add(this.cityBeacons.group);
     this.registerCountryLayer(this.cityBeacons);
-    // NOTE: 3D City GLBs (city_bucuresti.glb & city_bucuresti_s6.glb) are strictly
-    // lazy-loaded on demand via CITY_3D_REGISTRY — NEVER loaded at initial boot!
+
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.weatherFX = new WeatherFX(this.cityBeacons.records, pixelRatio);
+    this.scene.add(this.weatherFX.group);
+    this.registerCountryLayer(this.weatherFX);
+
+    // Push initial LIVE solar state across terrain, beacons, atmosphere, WeatherFX & HUD theme
+    this.applySolarState(this.solarState);
+
+    // Refresh LIVE solar state every 15s while in LIVE mode
+    this.liveClockTimerId = window.setInterval(() => {
+      if (this.isLiveSolar && !this.isDisposed) {
+        const parts = getBucharestNowParts();
+        this.applySolarState(computeSolarState(parts.fractionalHour, true, parts));
+      }
+    }, 15_000);
+
+    // Non-blocking batched Open-Meteo weather fetch for all 26 cities
+    void fetchAllCitiesWeather(ROMANIAN_CITIES).then((map) => {
+      if (this.isDisposed) return;
+      this.weatherMap = map;
+      this.weatherFX?.applyWeather(map);
+      this.callbacks.onWeatherLoaded?.(map);
+
+      if (this.selectedCityId) {
+        const rec = this.cityBeacons?.getRecordById(this.selectedCityId);
+        if (rec) {
+          this.callbacks.onSelectCityChange?.(rec.city, map.get(rec.city.id));
+        }
+      }
+    });
+
+    // Honor initial deep-link URL hash (#brasov, #slatina, #bucuresti, #sector-6)
+    if (window.location.hash) {
+      void this.applyDeepLinkHash(window.location.hash);
+    }
   }
 
   public registerCountryLayer(layer: MapLayer): void {
@@ -180,6 +248,62 @@ export class Stage {
     this.startTimeMs = performance.now();
     this.lastFrameMs = this.startTimeMs;
     this.tick(this.startTimeMs);
+  }
+
+  public getSolarState(): SolarState {
+    return this.solarState;
+  }
+
+  public setSimulatedSolarHour(localHour: number): void {
+    this.isLiveSolar = false;
+    const nowParts = getBucharestNowParts();
+    this.applySolarState(computeSolarState(localHour, false, nowParts));
+  }
+
+  public setLiveSolarMode(): void {
+    this.isLiveSolar = true;
+    const nowParts = getBucharestNowParts();
+    this.applySolarState(computeSolarState(nowParts.fractionalHour, true, nowParts));
+  }
+
+  public setWeatherFxEnabled(enabled: boolean): void {
+    this.weatherFX?.setUserEnabled(enabled);
+  }
+
+  public isWeatherFxEnabled(): boolean {
+    return this.weatherFX ? this.weatherFX.isUserEnabled() : true;
+  }
+
+  private applySolarState(solar: SolarState): void {
+    this.solarState = solar;
+    this.romaniaMap.setSolarState(solar);
+    this.cityBeacons?.setSolarState(solar);
+    this.atmosphere.setSolarState(solar);
+    // Strict Mode Rule: Weather FX appear ONLY in LIVE mode
+    this.weatherFX?.setLiveMode(solar.isLive);
+
+    document.documentElement.dataset.theme = solar.hudTheme;
+    this.callbacks.onSolarChange?.(solar);
+  }
+
+  public async applyDeepLinkHash(rawHash: string): Promise<void> {
+    const slug = rawHash.replace(/^#/, '').trim().toLowerCase();
+    if (!slug) return;
+
+    if (slug === 'sector-6') {
+      const buc = ROMANIAN_CITIES.find((c) => c.id === 'bucuresti');
+      if (!buc) return;
+      if (this.mode !== 'city') {
+        await this.enter3DCity(buc, false);
+      }
+      await this.focusDetailChunk('sector-6');
+      return;
+    }
+
+    const matchedCity = ROMANIAN_CITIES.find((c) => c.id === slug);
+    if (matchedCity) {
+      this.selectCountryCity(matchedCity.id);
+    }
   }
 
   public getMode(): SceneMode {
@@ -205,7 +329,7 @@ export class Stage {
     if (!record) return;
 
     if (record.city.has3DCity && getCity3DConfig(record.city.id)) {
-      void this.enter3DCity(record.city);
+      void this.enter3DCity(record.city, true);
       return;
     }
 
@@ -216,7 +340,8 @@ export class Stage {
 
     this.selectedCityId = record.city.id;
     this.cityBeacons.setSelected(record.index);
-    this.callbacks.onSelectCityChange?.(record.city);
+    syncUrlHash(record.city.id);
+    this.callbacks.onSelectCityChange?.(record.city, this.weatherMap.get(record.city.id));
 
     const offset = record.city.cameraOffset ?? { x: 0.6, y: 2.2, z: 2.85 };
     const targetPos = new THREE.Vector3(
@@ -233,7 +358,7 @@ export class Stage {
     void this.cameraController.flyTo(cameraPos, targetPos, 1100);
   }
 
-  public async enter3DCity(city: RomanianCity): Promise<void> {
+  public async enter3DCity(city: RomanianCity, updateHash = true): Promise<void> {
     if (this.isTransitioning || !this.cityBeacons) return;
     if (this.mode === 'city') return;
 
@@ -244,68 +369,77 @@ export class Stage {
     if (!record) return;
 
     this.isTransitioning = true;
+    this.cameraController.controls.enabled = false;
     this.clearHoverState();
 
     this.selectedCityId = city.id;
     this.cityBeacons.setSelected(record.index);
-    this.callbacks.onSelectCityChange?.(city);
+    if (updateHash) syncUrlHash(city.id);
+    this.callbacks.onSelectCityChange?.(city, this.weatherMap.get(city.id));
 
-    // On-demand lazy load of city base GLB (and Sector 6 hero chunk) during the 0.85s dive
-    const baseLoadTask = cityScene.ensureBaseLoaded(OBSIDIAN_BG, FOG_DENSITY);
+    let veilTimerId: number | null = null;
+    try {
+      const baseLoadTask = cityScene.ensureBaseLoaded(OBSIDIAN_BG, FOG_DENSITY);
 
-    const diveTarget = new THREE.Vector3(record.position.x, record.position.y + 0.05, record.position.z);
-    const divePos = new THREE.Vector3(record.position.x + 0.25, record.position.y + 1.45, record.position.z + 1.85);
-    const flyTask = this.cameraController.flyTo(divePos, diveTarget, 850);
+      const diveTarget = new THREE.Vector3(record.position.x, record.position.y + 0.05, record.position.z);
+      const divePos = new THREE.Vector3(record.position.x + 0.25, record.position.y + 1.45, record.position.z + 1.85);
+      const flyTask = this.cameraController.flyTo(divePos, diveTarget, 850);
 
-    window.setTimeout(() => {
-      if (!this.isDisposed && this.isTransitioning) {
-        this.callbacks.onTransitionVeil?.(0.88);
+      veilTimerId = window.setTimeout(() => {
+        if (!this.isDisposed && this.isTransitioning) {
+          this.callbacks.onTransitionVeil?.(0.65);
+        }
+      }, 620);
+
+      await Promise.all([flyTask, baseLoadTask]);
+      if (veilTimerId !== null) {
+        window.clearTimeout(veilTimerId);
+        veilTimerId = null;
       }
-    }, 620);
+      if (this.isDisposed) return;
 
-    await Promise.all([flyTask, baseLoadTask]);
-    if (this.isDisposed) return;
+      void cityScene.ensureAllDetailChunksLoaded(OBSIDIAN_BG, FOG_DENSITY);
 
-    // Lazily stream Sector 6 hero detail chunk immediately upon entering București so the
-    // full 6-sector plinth stitches seamlessly while remaining strictly off the boot bundle
-    void cityScene.ensureAllDetailChunksLoaded(OBSIDIAN_BG, FOG_DENSITY);
+      this.romaniaMap.group.visible = false;
+      for (const layer of this.countryLayers) layer.setVisible(false);
 
-    this.romaniaMap.group.visible = false;
-    for (const layer of this.countryLayers) layer.setVisible(false);
+      cityScene.group.visible = true;
+      this.activeCityScene = cityScene;
+      this.mode = 'city';
+      this.selectedZoneId = null;
+      cityScene.setSelectedZone(-1);
 
-    cityScene.group.visible = true;
-    this.activeCityScene = cityScene;
-    this.mode = 'city';
-    this.selectedZoneId = null;
-    cityScene.setSelectedZone(-1);
+      const { macroCameraPos, macroCameraTarget } = cityScene.config;
+      const macroPosVec = new THREE.Vector3(macroCameraPos.x, macroCameraPos.y, macroCameraPos.z);
+      const macroTargetVec = new THREE.Vector3(
+        macroCameraTarget.x,
+        macroCameraTarget.y,
+        macroCameraTarget.z,
+      );
 
-    const { macroCameraPos, macroCameraTarget } = cityScene.config;
-    const macroPosVec = new THREE.Vector3(macroCameraPos.x, macroCameraPos.y, macroCameraPos.z);
-    const macroTargetVec = new THREE.Vector3(
-      macroCameraTarget.x,
-      macroCameraTarget.y,
-      macroCameraTarget.z,
-    );
+      this.cameraController.cancelFlyTo();
+      this.cameraController.camera.position.set(
+        macroPosVec.x + 0.5,
+        macroPosVec.y + 1.6,
+        macroPosVec.z + 1.8,
+      );
+      this.cameraController.controls.target.copy(macroTargetVec);
+      this.cameraController.controls.minDistance = 2.0;
+      this.cameraController.controls.maxDistance = 19.5;
+      this.cameraController.controls.update();
 
-    this.cameraController.cancelFlyTo();
-    this.cameraController.camera.position.set(
-      macroPosVec.x + 0.5,
-      macroPosVec.y + 1.6,
-      macroPosVec.z + 1.8,
-    );
-    this.cameraController.controls.target.copy(macroTargetVec);
-    this.cameraController.controls.minDistance = 2.0;
-    this.cameraController.controls.maxDistance = 19.5;
-    this.cameraController.controls.update();
+      this.callbacks.onModeChange?.('city', cityScene.config);
+      this.callbacks.onSelectZoneChange?.(null);
 
-    this.callbacks.onModeChange?.('city', cityScene.config);
-    this.callbacks.onSelectZoneChange?.(null);
-
-    await waitMs(45);
-    this.callbacks.onTransitionVeil?.(0);
-    await this.cameraController.flyTo(macroPosVec, macroTargetVec, 760);
-
-    this.isTransitioning = false;
+      await waitMs(45);
+      this.callbacks.onTransitionVeil?.(0);
+      await this.cameraController.flyTo(macroPosVec, macroTargetVec, 760);
+    } finally {
+      if (veilTimerId !== null) window.clearTimeout(veilTimerId);
+      this.callbacks.onTransitionVeil?.(0);
+      this.cameraController.controls.enabled = true;
+      this.isTransitioning = false;
+    }
   }
 
   public async focusDetailChunk(chunkId: string): Promise<void> {
@@ -316,6 +450,7 @@ export class Stage {
     await this.activeCityScene.ensureDetailChunkLoaded(chunkId, OBSIDIAN_BG, FOG_DENSITY);
     if (this.isDisposed) return;
 
+    syncUrlHash(chunkId);
     this.selectedZoneId = null;
     this.activeCityScene.setSelectedZone(-1);
     this.callbacks.onSelectZoneChange?.(null);
@@ -342,62 +477,70 @@ export class Stage {
     }
 
     this.isTransitioning = true;
+    this.cameraController.controls.enabled = false;
     this.clearHoverState();
 
-    const pullPos = this.cameraController.camera.position.clone().add(new THREE.Vector3(0, 2.2, 2.4));
-    const pullTarget = this.cameraController.controls.target.clone();
-    const pullTask = this.cameraController.flyTo(pullPos, pullTarget, 340);
-    this.callbacks.onTransitionVeil?.(0.88);
+    try {
+      const pullPos = this.cameraController.camera.position.clone().add(new THREE.Vector3(0, 2.2, 2.4));
+      const pullTarget = this.cameraController.controls.target.clone();
+      const pullTask = this.cameraController.flyTo(pullPos, pullTarget, 340);
+      this.callbacks.onTransitionVeil?.(0.65);
 
-    await pullTask;
-    if (this.isDisposed) return;
+      await pullTask;
+      if (this.isDisposed) return;
 
-    if (this.activeCityScene) {
-      this.activeCityScene.group.visible = false;
-      this.activeCityScene.setSelectedZone(-1);
-    }
-    this.activeCityScene = null;
+      if (this.activeCityScene) {
+        this.activeCityScene.group.visible = false;
+        this.activeCityScene.setSelectedZone(-1);
+      }
+      this.activeCityScene = null;
 
-    this.romaniaMap.group.visible = true;
-    for (const layer of this.countryLayers) layer.setVisible(true);
-    this.mode = 'country';
-    this.selectedZoneId = null;
+      this.romaniaMap.group.visible = true;
+      for (const layer of this.countryLayers) layer.setVisible(true);
+      this.mode = 'country';
+      this.selectedZoneId = null;
 
-    this.cameraController.controls.minDistance = 2.6;
-    this.cameraController.controls.maxDistance = 32;
+      this.cameraController.controls.minDistance = 2.6;
+      this.cameraController.controls.maxDistance = 32;
 
-    const bucRec = this.cityBeacons?.getRecordById(this.selectedCityId ?? 'bucuresti');
-    if (bucRec) {
-      this.cameraController.camera.position.set(
-        bucRec.position.x + 0.35,
-        bucRec.position.y + 2.4,
-        bucRec.position.z + 3.2,
-      );
-      this.cameraController.controls.target.set(
-        bucRec.position.x,
-        bucRec.position.y + 0.1,
-        bucRec.position.z,
-      );
-      this.cameraController.controls.update();
-    }
+      const bucRec = this.cityBeacons?.getRecordById(this.selectedCityId ?? 'bucuresti');
+      if (bucRec) {
+        this.cameraController.camera.position.set(
+          bucRec.position.x + 0.35,
+          bucRec.position.y + 2.4,
+          bucRec.position.z + 3.2,
+        );
+        this.cameraController.controls.target.set(
+          bucRec.position.x,
+          bucRec.position.y + 0.1,
+          bucRec.position.z,
+        );
+        this.cameraController.controls.update();
+      }
 
-    this.selectedCityId = null;
-    this.cityBeacons?.setSelected(-1);
-    this.callbacks.onSelectZoneChange?.(null);
-    this.callbacks.onSelectCityChange?.(null);
-    this.callbacks.onModeChange?.('country', null);
+      this.selectedCityId = null;
+      this.cityBeacons?.setSelected(-1);
+      if (!focusCityId) syncUrlHash(null);
+      this.callbacks.onSelectZoneChange?.(null);
+      this.callbacks.onSelectCityChange?.(null, undefined);
+      this.callbacks.onModeChange?.('country', null);
 
-    await waitMs(45);
-    this.callbacks.onTransitionVeil?.(0);
+      await waitMs(45);
+      this.callbacks.onTransitionVeil?.(0);
 
-    if (focusCityId) {
+      if (focusCityId) {
+        this.cameraController.controls.enabled = true;
+        this.isTransitioning = false;
+        this.selectCountryCity(focusCityId);
+        return;
+      }
+
+      await this.cameraController.flyTo(OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET, 900);
+    } finally {
+      this.callbacks.onTransitionVeil?.(0);
+      this.cameraController.controls.enabled = true;
       this.isTransitioning = false;
-      this.selectCountryCity(focusCityId);
-      return;
     }
-
-    await this.cameraController.flyTo(OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET, 900);
-    this.isTransitioning = false;
   }
 
   public async flyToCityZone(zoneId: string): Promise<void> {
@@ -408,6 +551,9 @@ export class Stage {
     if (rec.zone.chunk !== 'central') {
       await this.activeCityScene.ensureDetailChunkLoaded(rec.zone.chunk, OBSIDIAN_BG, FOG_DENSITY);
       if (this.isDisposed) return;
+      syncUrlHash(rec.zone.chunk);
+    } else {
+      syncUrlHash(this.activeCityScene.config.id);
     }
 
     this.selectedZoneId = rec.zone.id;
@@ -433,7 +579,8 @@ export class Stage {
     }
     this.selectedCityId = null;
     this.cityBeacons?.setSelected(-1);
-    this.callbacks.onSelectCityChange?.(null);
+    syncUrlHash(null);
+    this.callbacks.onSelectCityChange?.(null, undefined);
     void this.cameraController.resetOverview(1050);
   }
 
@@ -586,12 +733,18 @@ export class Stage {
         this.callbacks.onHoverChange?.(null);
         return;
       }
+      const w = this.weatherMap.get(record.city.id);
+      const weatherLine = w
+        ? `${Math.round(w.temperatureC)}°C · ${w.conditionLabel} · ${Math.round(w.windSpeedKmh)} km/h`
+        : undefined;
+
       this.callbacks.onHoverChange?.({
         kind: 'country-city',
         title: record.city.name,
         subtitle: record.city.region,
         metaLeft: `${record.city.elevationM} m`,
         metaRight: `${record.city.coords.lat.toFixed(2)}°N, ${record.city.coords.lon.toFixed(2)}°E`,
+        weatherLine,
         badge: record.city.has3DCity ? '3D CITY' : undefined,
         screenX: (this.projectedVec.x * 0.5 + 0.5) * width,
         screenY: (-this.projectedVec.y * 0.5 + 0.5) * height,
@@ -672,6 +825,7 @@ export class Stage {
 
     this.cameraController.resize(width, height);
     this.atmosphere.setPixelRatio(pixelRatio);
+    this.weatherFX?.setPixelRatio(pixelRatio);
 
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
@@ -692,8 +846,13 @@ export class Stage {
       window.cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;
     }
+    if (this.liveClockTimerId !== null) {
+      window.clearInterval(this.liveClockTimerId);
+      this.liveClockTimerId = null;
+    }
 
     window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('hashchange', this.onHashChangeBound);
     this.renderer.domElement.removeEventListener('pointermove', this.onPointerMoveBound);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUpBound);

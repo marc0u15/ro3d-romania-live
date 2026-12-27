@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { RomanianCity } from '../data/types';
 import { latLonToScene } from '../data/projection';
 import type { MapLayer } from './MapLayer';
+import { computeCityNightGlow, type SolarState } from './SolarLight';
 
 export interface CityBeaconRecord {
   index: number;
@@ -22,6 +23,7 @@ export class CityBeacons implements MapLayer {
   private readonly pillarUniforms: { uTime: { value: number } };
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
+  private readonly cityNightGlow: Float32Array;
   private hoveredIndex = -1;
   private selectedIndex = -1;
   private readonly dummy = new THREE.Object3D();
@@ -31,13 +33,13 @@ export class CityBeacons implements MapLayer {
     this.group.name = 'RomanianCityBeacons';
 
     const count = cities.length;
+    this.cityNightGlow = new Float32Array(count).fill(1.0);
     terrainMesh.updateWorldMatrix(true, false);
 
     const raycaster = new THREE.Raycaster();
     const downDir = new THREE.Vector3(0, -1, 0);
     const origin = new THREE.Vector3();
 
-    // Exact surface grounding via downward raycast onto sculpted Romania_Terrain
     for (let i = 0; i < count; i++) {
       const city = cities[i];
       const projected = latLonToScene(city.coords.lat, city.coords.lon, city.elevationM);
@@ -54,7 +56,6 @@ export class CityBeacons implements MapLayer {
       });
     }
 
-    // 1. Warm amber-gold HDR core ember orb (#F5B742) — refined size for 26 cities
     const coreGeom = new THREE.SphereGeometry(0.044, 14, 14);
     const coreMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
@@ -65,7 +66,6 @@ export class CityBeacons implements MapLayer {
     this.group.add(this.coreMesh);
     this.disposables.push(coreGeom, coreMat);
 
-    // 2. Soft tapered vertical light pillar
     const pillarGeom = new THREE.CylinderGeometry(0.006, 0.028, 0.35, 10, 1, true);
     pillarGeom.translate(0, 0.175, 0);
     this.pillarUniforms = { uTime: { value: 0 } };
@@ -105,7 +105,6 @@ export class CityBeacons implements MapLayer {
     this.group.add(this.pillarMesh);
     this.disposables.push(pillarGeom, pillarMat);
 
-    // 3. Pulsing concentric golden ground ring
     const ringGeom = new THREE.PlaneGeometry(0.44, 0.44, 1, 1);
     ringGeom.rotateX(-Math.PI / 2);
     const phases = new Float32Array(count);
@@ -164,7 +163,6 @@ export class CityBeacons implements MapLayer {
     this.group.add(this.ringMesh);
     this.disposables.push(ringGeom, ringMat);
 
-    // 4. Invisible generous hit-target spheres for pointer hover/click picking
     const hitGeom = new THREE.SphereGeometry(0.19, 10, 10);
     const hitMat = new THREE.MeshBasicMaterial({
       transparent: true,
@@ -178,6 +176,22 @@ export class CityBeacons implements MapLayer {
     this.disposables.push(hitGeom, hitMat);
 
     this.applyInstanceTransforms(0);
+  }
+
+  /**
+   * Updates each city's independent night glow factor from THAT city's own local
+   * solar elevation so eastern cities (Danube Delta / Constanța) ignite before Banat.
+   */
+  public setSolarState(solar: SolarState): void {
+    for (let i = 0; i < this.records.length; i++) {
+      const { coords } = this.records[i].city;
+      this.cityNightGlow[i] = computeCityNightGlow(coords.lat, coords.lon, solar);
+    }
+  }
+
+  public getCityNightGlow(cityId: string): number {
+    const rec = this.getRecordById(cityId);
+    return rec ? this.cityNightGlow[rec.index] : 1.0;
   }
 
   public getRecordById(cityId: string): CityBeaconRecord | undefined {
@@ -207,12 +221,15 @@ export class CityBeacons implements MapLayer {
       const { city, position } = this.records[i];
       const isHovered = i === this.hoveredIndex;
       const isSelected = i === this.selectedIndex;
+      const nightGlow = this.cityNightGlow[i];
+
       const heroBoost = city.has3DCity ? 1.38 : city.featured ? 1.08 : 0.86;
-      const emphasis = (isSelected ? 1.48 : isHovered ? 1.35 : 1.0) * heroBoost;
+      const solarScale = 0.72 + 0.34 * nightGlow;
+      const emphasis = (isSelected ? 1.48 : isHovered ? 1.35 : 1.0) * heroBoost * solarScale;
 
       const bob = Math.sin(elapsedSec * 2.1 + i * 0.85) * 0.01;
 
-      // Core orb
+      // Core orb: crisp non-blooming daytime pin -> HDR blooming amber-gold night beacon
       this.dummy.position.set(position.x, position.y + 0.056 + bob, position.z);
       this.dummy.rotation.set(0, 0, 0);
       this.dummy.scale.setScalar(emphasis);
@@ -223,44 +240,41 @@ export class CityBeacons implements MapLayer {
         this.tmpColor.setRGB(2.6, 2.08, 1.05);
       } else if (isHovered) {
         this.tmpColor.setRGB(2.45, 1.92, 0.9);
-      } else if (city.has3DCity) {
-        this.tmpColor.setRGB(2.25, 1.65, 0.56);
       } else {
-        this.tmpColor.setRGB(1.82, 1.28, 0.42);
+        const gain = THREE.MathUtils.lerp(0.68, city.has3DCity ? 2.28 : 1.88, nightGlow);
+        this.tmpColor.setRGB(gain, gain * 0.72, gain * 0.24);
       }
       this.coreMesh.setColorAt(i, this.tmpColor);
 
-      // Vertical pillar
+      // Vertical pillar rises cleanly as dusk falls over THIS city
+      const pillarGain = isSelected || isHovered ? 1.0 : 0.22 + 0.78 * nightGlow;
       this.dummy.position.set(position.x, position.y + 0.01, position.z);
       this.dummy.scale.set(
         (isSelected || isHovered ? 1.3 : 1.0) * (city.has3DCity ? 1.28 : 1.0),
-        (isSelected ? 1.55 : isHovered ? 1.35 : 1.0) * heroBoost,
+        (isSelected ? 1.55 : isHovered ? 1.35 : 1.0) * heroBoost * pillarGain,
         (isSelected || isHovered ? 1.3 : 1.0) * (city.has3DCity ? 1.28 : 1.0),
       );
       this.dummy.updateMatrix();
       this.pillarMesh.setMatrixAt(i, this.dummy.matrix);
-      this.pillarMesh.setColorAt(
-        i,
-        this.tmpColor.setHex(
-          isSelected || isHovered ? 0xffd578 : city.has3DCity ? 0xffca58 : 0xf5b742,
-        ),
-      );
+      this.tmpColor
+        .setHex(isSelected || isHovered ? 0xffd578 : city.has3DCity ? 0xffca58 : 0xf5b742)
+        .multiplyScalar(isSelected || isHovered ? 1.0 : 0.35 + 0.65 * nightGlow);
+      this.pillarMesh.setColorAt(i, this.tmpColor);
 
-      // Ground ring (București gets a crisp signature cyan-tinted outer pulse!)
+      // Pulsing ground ring intensifies at night
+      const ringScale =
+        (isSelected ? 1.45 : isHovered ? 1.28 : 0.55 + 0.45 * nightGlow) *
+        (city.has3DCity ? 1.42 : 0.95);
       this.dummy.position.set(position.x, position.y + 0.015, position.z);
-      this.dummy.scale.setScalar(
-        (isSelected ? 1.45 : isHovered ? 1.28 : 1.0) * (city.has3DCity ? 1.42 : 0.95),
-      );
+      this.dummy.scale.setScalar(ringScale);
       this.dummy.updateMatrix();
       this.ringMesh.setMatrixAt(i, this.dummy.matrix);
-      this.ringMesh.setColorAt(
-        i,
-        this.tmpColor.setHex(
-          city.has3DCity && !isSelected ? 0x22d3ee : isSelected ? 0xffe094 : 0xf5b742,
-        ),
-      );
+      this.tmpColor
+        .setHex(city.has3DCity && !isSelected ? 0x22d3ee : isSelected ? 0xffe094 : 0xf5b742)
+        .multiplyScalar(isSelected || isHovered ? 1.0 : 0.28 + 0.72 * nightGlow);
+      this.ringMesh.setColorAt(i, this.tmpColor);
 
-      // Hit sphere
+      // Hit sphere remains full size day and night for effortless picking
       this.dummy.position.set(position.x, position.y + 0.12, position.z);
       this.dummy.scale.setScalar(city.has3DCity ? 1.35 : 1.0);
       this.dummy.updateMatrix();

@@ -22,14 +22,20 @@ const stage = new Stage(webglMount, {
   onHoverChange: (tooltip) => {
     hud?.updateTooltip(tooltip);
   },
-  onSelectCityChange: (city) => {
-    hud?.setSelectedCity(city);
+  onSelectCityChange: (city, weather) => {
+    hud?.setSelectedCity(city, weather);
   },
   onSelectZoneChange: (zone) => {
     hud?.setSelectedZone(zone);
   },
   onCityLodFrame: (lod) => {
     hud?.updateCityLod(lod);
+  },
+  onSolarChange: (solar) => {
+    hud?.setSolarState(solar);
+  },
+  onWeatherLoaded: (weatherMap) => {
+    hud?.setWeatherMap(weatherMap);
   },
 });
 
@@ -49,6 +55,15 @@ hud = new Hud(hudRoot, {
   },
   onFocusDetailChunk: (chunkId) => {
     void stage.focusDetailChunk(chunkId);
+  },
+  onSolarHourInput: (hour) => {
+    stage.setSimulatedSolarHour(hour);
+  },
+  onResetLiveSolar: () => {
+    stage.setLiveSolarMode();
+  },
+  onToggleWeatherFx: (enabled) => {
+    stage.setWeatherFxEnabled(enabled);
   },
   onResetOverview: () => {
     stage.resetOverview();
