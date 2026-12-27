@@ -22,9 +22,12 @@ import {
   type CityWeather,
 } from '../services/weather';
 import { CityPanel, MultiCamWall } from './CityPanel';
+import { AboutModal, SettingsPopover } from './Overlays';
+import type { AppSettings } from '../services/settings';
 
 export interface HudOptions {
   cities: readonly RomanianCity[];
+  initialSettings: AppSettings;
   onSelectCity: (cityId: string) => void;
   onHoverCity: (cityId: string | null) => void;
   onFocusSector: (sectorId: string) => void;
@@ -33,6 +36,9 @@ export interface HudOptions {
   onSolarHourInput: (hour: number) => void;
   onResetLiveSolar: () => void;
   onToggleWeatherFx: (enabled: boolean) => void;
+  onToggleMute: () => void;
+  onSettingsChange: (settings: AppSettings) => void;
+  onSelectTap: () => void;
   onRandomTeleport: () => void;
   onResetOverview: () => void;
   onCityBackStep: (isPanelOpen: boolean) => void;
@@ -61,6 +67,9 @@ export class Hud {
 
   private cityPanel: CityPanel | null = null;
   private multiCamWall: MultiCamWall | null = null;
+  private settingsPopover: SettingsPopover | null = null;
+  private aboutModal: AboutModal | null = null;
+  private currentSettings: AppSettings;
 
   private brandTitleEl: HTMLSpanElement | null = null;
   private clockEl: HTMLSpanElement | null = null;
@@ -69,6 +78,9 @@ export class Hud {
   private weatherFxBtn: HTMLButtonElement | null = null;
   private multiCamBtn: HTMLButtonElement | null = null;
   private shareBtn: HTMLButtonElement | null = null;
+  private muteBtn: HTMLButtonElement | null = null;
+  private settingsBtn: HTMLButtonElement | null = null;
+  private aboutBtn: HTMLButtonElement | null = null;
   private actionBtn: HTMLButtonElement | null = null;
   private actionIconEl: HTMLSpanElement | null = null;
   private actionLabelEl: HTMLSpanElement | null = null;
@@ -112,6 +124,8 @@ export class Hud {
   constructor(root: HTMLElement, options: HudOptions) {
     this.root = root;
     this.options = options;
+    this.currentSettings = { ...options.initialSettings };
+    this.weatherFxEnabled = options.initialSettings.weatherFxEnabled;
     this.filteredCities = [...options.cities];
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
@@ -199,7 +213,10 @@ export class Hud {
     randomBtn.title = 'Fly to a random Romanian city';
     randomBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">🎲</span><span class="hud-btn-text">Random</span>`;
     randomBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
       this.multiCamWall?.close();
+      this.settingsPopover?.close();
+      this.aboutModal?.close();
       this.options.onRandomTeleport();
     });
 
@@ -209,8 +226,11 @@ export class Hud {
     multiCamBtn.title = 'Open 2×2 Click-to-Play Multi-Cam Wall';
     multiCamBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">⊞</span><span class="hud-btn-text">Multi-Cam</span>`;
     multiCamBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
       if (!(this.multiCamWall?.isOpen() ?? false)) {
         this.cityPanel?.close();
+        this.settingsPopover?.close();
+        this.aboutModal?.close();
       }
       this.multiCamWall?.toggle();
       this.syncMultiCamButton();
@@ -224,7 +244,10 @@ export class Hud {
     weatherFxBtn.title = 'Toggle LIVE 3D Weather FX above cities';
     weatherFxBtn.innerHTML = `<span class="hud-control-btn__dot" aria-hidden="true"></span><span class="hud-btn-text">Weather FX</span>`;
     weatherFxBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
       this.weatherFxEnabled = !this.weatherFxEnabled;
+      this.currentSettings = { ...this.currentSettings, weatherFxEnabled: this.weatherFxEnabled };
+      this.settingsPopover?.syncExternalSettings(this.currentSettings);
       this.syncWeatherFxButton();
       this.options.onToggleWeatherFx(this.weatherFxEnabled);
     });
@@ -236,9 +259,51 @@ export class Hud {
     shareBtn.title = 'Copy shareable link to current view';
     shareBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">↗</span><span class="hud-share-label">Share</span>`;
     shareBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
       void this.copyShareLink();
     });
     this.shareBtn = shareBtn;
+
+    const muteBtn = document.createElement('button');
+    muteBtn.type = 'button';
+    muteBtn.className = 'hud-pill hud-control-btn hud-icon-pill';
+    muteBtn.setAttribute('aria-label', 'Toggle audio mute');
+    muteBtn.addEventListener('click', () => {
+      this.options.onToggleMute();
+    });
+    this.muteBtn = muteBtn;
+
+    const settingsBtn = document.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'hud-pill hud-control-btn hud-icon-pill';
+    settingsBtn.setAttribute('aria-label', 'Open Settings');
+    settingsBtn.setAttribute('aria-haspopup', 'dialog');
+    settingsBtn.setAttribute('aria-expanded', 'false');
+    settingsBtn.title = 'Settings (Audio, Visual Mood, Quality, Overlays)';
+    settingsBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">⚙</span>`;
+    settingsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.options.onSelectTap();
+      this.aboutModal?.close();
+      this.multiCamWall?.close();
+      this.settingsPopover?.toggle();
+      this.syncSettingsButton();
+    });
+    this.settingsBtn = settingsBtn;
+
+    const aboutBtn = document.createElement('button');
+    aboutBtn.type = 'button';
+    aboutBtn.className = 'hud-pill hud-control-btn';
+    aboutBtn.title = 'About RO3D // România Live & Data Sources';
+    aboutBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">ℹ</span><span class="hud-btn-text">About</span>`;
+    aboutBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.settingsPopover?.close();
+      this.multiCamWall?.close();
+      this.aboutModal?.toggle();
+      this.syncAboutButton();
+    });
+    this.aboutBtn = aboutBtn;
 
     const actionBtn = document.createElement('button');
     actionBtn.type = 'button';
@@ -271,7 +336,16 @@ export class Hud {
     this.actionIconEl = actionIcon;
     this.actionLabelEl = actionLabel;
 
-    slotTopRight.append(randomBtn, multiCamBtn, weatherFxBtn, shareBtn, actionBtn);
+    slotTopRight.append(
+      randomBtn,
+      multiCamBtn,
+      weatherFxBtn,
+      shareBtn,
+      muteBtn,
+      settingsBtn,
+      aboutBtn,
+      actionBtn,
+    );
 
     // -------------------------------------------------------------------------
     // SLOT 3: BOTTOM-CENTER (Country Dock OR City Sectors + Scrollable Zones)
@@ -473,6 +547,7 @@ export class Hud {
         }
       },
       onShare: () => this.copyShareLink(),
+      onSelectTap: () => this.options.onSelectTap(),
     });
 
     // -------------------------------------------------------------------------
@@ -485,13 +560,15 @@ export class Hud {
     attrPill.className = 'hud-pill hud-attribution';
     attrPill.setAttribute('aria-label', 'Public data sources and attributions');
     attrPill.innerHTML = `
-      <a class="hud-attr-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
+      <a class="hud-attr-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
       <span class="hud-attr-sep" aria-hidden="true">·</span>
       <a class="hud-attr-link" href="https://www.geoboundaries.org" target="_blank" rel="noopener noreferrer">geoBoundaries</a>
       <span class="hud-attr-sep" aria-hidden="true">·</span>
-      <span class="hud-attr-plain">Mapzen / NASA SRTM</span>
+      <span class="hud-attr-plain">NASA SRTM</span>
       <span class="hud-attr-sep" aria-hidden="true">·</span>
-      <a class="hud-attr-link" href="https://open-meteo.com" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>
+      <a class="hud-attr-link" href="https://open-meteo.com" target="_blank" rel="noopener noreferrer">Open-Meteo</a>
+      <span class="hud-attr-sep" aria-hidden="true">·</span>
+      <a class="hud-attr-link" href="https://www.windy.com" target="_blank" rel="noopener noreferrer">Windy.com</a>
     `;
     slotBottomLeft.append(attrPill);
 
@@ -562,6 +639,27 @@ export class Hud {
       this.syncMultiCamButton();
     });
 
+    // Settings Popover & About Modal
+    this.settingsPopover = new SettingsPopover(this.root, this.currentSettings, {
+      onChange: (next) => {
+        this.currentSettings = { ...next };
+        this.weatherFxEnabled = next.weatherFxEnabled;
+        this.syncMuteButton();
+        this.syncWeatherFxButton();
+        this.options.onSettingsChange(next);
+      },
+      onClose: () => {
+        this.syncSettingsButton();
+      },
+      onSelectTap: () => this.options.onSelectTap(),
+    });
+
+    this.aboutModal = new AboutModal(this.root, () => {
+      this.syncAboutButton();
+    });
+
+    this.syncMuteButton();
+    this.syncWeatherFxButton();
     this.updateSearchResults('');
   }
 
@@ -591,6 +689,37 @@ export class Hud {
     const active = this.multiCamWall?.isOpen() ?? false;
     this.multiCamBtn?.classList.toggle('is-active', active);
     this.multiCamBtn?.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
+  private syncSettingsButton(): void {
+    const active = this.settingsPopover?.isOpen() ?? false;
+    this.settingsBtn?.classList.toggle('is-active', active);
+    this.settingsBtn?.setAttribute('aria-expanded', active ? 'true' : 'false');
+  }
+
+  private syncAboutButton(): void {
+    const active = this.aboutModal?.isOpen() ?? false;
+    this.aboutBtn?.classList.toggle('is-active', active);
+    this.aboutBtn?.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
+  private syncMuteButton(): void {
+    if (!this.muteBtn) return;
+    const muted = this.currentSettings.muted || this.currentSettings.volume === 0;
+    this.muteBtn.classList.toggle('is-muted', muted);
+    this.muteBtn.classList.toggle('is-active', !muted);
+    this.muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    this.muteBtn.setAttribute('aria-label', muted ? 'Unmute audio' : 'Mute audio');
+    this.muteBtn.title = muted ? 'Audio muted — click to unmute' : 'Audio on — click to mute';
+    this.muteBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">${muted ? '🔇' : '🔊'}</span>`;
+  }
+
+  public syncSettings(next: AppSettings): void {
+    this.currentSettings = { ...next };
+    this.weatherFxEnabled = next.weatherFxEnabled;
+    this.settingsPopover?.syncExternalSettings(next);
+    this.syncMuteButton();
+    this.syncWeatherFxButton();
   }
 
   private syncWeatherFxButton(): void {
@@ -908,6 +1037,7 @@ export class Hud {
       elevationM: city.elevationM,
       lat: city.coords.lat,
       lon: city.coords.lon,
+      searchRadiusKm: 25,
       weather,
       camera: getCameraSourceForCity(city.id, city.name),
     });
@@ -936,6 +1066,7 @@ export class Hud {
       elevationM: 85,
       lat: sector.coords.lat,
       lon: sector.coords.lon,
+      searchRadiusKm: 8,
       tagline: sector.tagline,
       weather,
       camera: getCameraSourceForBucurestiZone(sector.name, 'București'),
@@ -970,6 +1101,7 @@ export class Hud {
       elevationM: 85,
       lat: zone.coords.lat,
       lon: zone.coords.lon,
+      searchRadiusKm: 8,
       tagline: zone.tagline,
       weather,
       camera: getCameraSourceForBucurestiZone(zone.name, zone.sector),
@@ -1069,18 +1201,33 @@ export class Hud {
   }
 
   private handleDocumentPointerDown(event: PointerEvent): void {
-    if (!this.searchOpen || !this.countryDockEl) return;
-    if (!this.countryDockEl.contains(event.target as Node)) {
+    const target = event.target as Node | null;
+    if (this.searchOpen && this.countryDockEl && target && !this.countryDockEl.contains(target)) {
       this.closeSearchDropdown();
+    }
+    if (
+      this.settingsPopover?.isOpen() &&
+      !this.settingsPopover.containsNode(target) &&
+      (!this.settingsBtn || !target || !this.settingsBtn.contains(target))
+    ) {
+      this.settingsPopover.close();
     }
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
     if (event.key !== 'Escape') return;
 
-    // 1. Multi-Cam Wall takes top ESC priority
+    // 1. Modals & popovers take top ESC priority
+    if (this.aboutModal?.isOpen()) {
+      this.aboutModal.close();
+      return;
+    }
     if (this.multiCamWall?.isOpen()) {
       this.multiCamWall.close();
+      return;
+    }
+    if (this.settingsPopover?.isOpen()) {
+      this.settingsPopover.close();
       return;
     }
     // 2. Search dropdown closes next
@@ -1112,6 +1259,8 @@ export class Hud {
     }
     this.cityPanel?.dispose();
     this.multiCamWall?.dispose();
+    this.settingsPopover?.dispose();
+    this.aboutModal?.dispose();
     window.removeEventListener('keydown', this.onKeyDownBound);
     document.removeEventListener('pointerdown', this.onDocPointerDownBound);
     this.quickCityButtons.clear();

@@ -24,6 +24,7 @@ import {
   getBucharestNowParts,
   type CityWeather,
 } from '../services/weather';
+import type { GraphicsQuality, MoodOverride } from '../services/settings';
 
 const BG_NIGHT = new THREE.Color(0x0e1017);
 const BG_DUSK = new THREE.Color(0x181614);
@@ -68,6 +69,11 @@ export interface StageCallbacks {
   onCityLodFrame?: (lod: CityLodHudState) => void;
   onSolarChange?: (solar: SolarState) => void;
   onWeatherLoaded?: (weatherMap: ReadonlyMap<string, CityWeather>) => void;
+  onMoodOverrideReset?: () => void;
+  onAudioFlyIn?: () => void;
+  onAudioZoomOut?: () => void;
+  onAudioCityEnter?: () => void;
+  onAudioSelectTap?: () => void;
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -112,6 +118,8 @@ export class Stage {
   private isTransitioning = false;
 
   private isLiveSolar = true;
+  private moodOverride: MoodOverride = 'auto';
+  private graphicsQuality: GraphicsQuality = 'auto';
   private solarState: SolarState;
   private liveClockTimerId: number | null = null;
 
@@ -282,14 +290,60 @@ export class Stage {
 
   public setSimulatedSolarHour(localHour: number): void {
     this.isLiveSolar = false;
+    if (this.moodOverride !== 'auto') {
+      this.moodOverride = 'auto';
+      this.callbacks.onMoodOverrideReset?.();
+    }
     const nowParts = getBucharestNowParts();
     this.applySolarState(computeSolarState(localHour, false, nowParts));
   }
 
   public setLiveSolarMode(): void {
     this.isLiveSolar = true;
+    if (this.moodOverride !== 'auto') {
+      this.moodOverride = 'auto';
+      this.callbacks.onMoodOverrideReset?.();
+    }
     const nowParts = getBucharestNowParts();
     this.applySolarState(computeSolarState(nowParts.fractionalHour, true, nowParts));
+  }
+
+  public setMoodOverride(mood: MoodOverride): void {
+    this.moodOverride = mood;
+    const nowParts = getBucharestNowParts();
+    if (mood === 'auto') {
+      this.isLiveSolar = true;
+      this.applySolarState(computeSolarState(nowParts.fractionalHour, true, nowParts));
+      return;
+    }
+    const presetHour = mood === 'day' ? 12.25 : mood === 'twilight' ? 16.5 : 22.5;
+    this.isLiveSolar = false;
+    this.applySolarState(computeSolarState(presetHour, false, nowParts));
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    const isPerf = quality === 'performance';
+    const dpr = isPerf ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+
+    this.renderer.setPixelRatio(dpr);
+    this.composer.setPixelRatio(dpr);
+    this.atmosphere.setPixelRatio(dpr);
+    this.weatherFX?.setPixelRatio(dpr);
+    this.bloomPass.enabled = !isPerf;
+
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    this.renderer.setSize(width, height, false);
+    this.composer.setSize(width, height);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(width * 0.5)),
+      Math.max(1, Math.floor(height * 0.5)),
+    );
+  }
+
+  public setContourIntensity(percent0to100: number): void {
+    this.romaniaMap.setContourIntensity(percent0to100 / 100);
   }
 
   public setWeatherFxEnabled(enabled: boolean): void {
@@ -307,9 +361,11 @@ export class Stage {
     this.sceneBgColor.copy(BG_NIGHT).lerp(BG_DUSK, duskBlend).lerp(BG_DAY, dayBlend);
     this.sceneFog.color.copy(this.sceneBgColor);
 
-    // Modulate UnrealBloomPass cleanly down to 0.0 in Daylight Ceramic so bright alabaster never blows out
+    // Modulate UnrealBloomPass cleanly down to 0.0 in Daylight Ceramic (and disabled in Performance mode)
     const darkBloom = THREE.MathUtils.lerp(0.38, 0.34, duskBlend);
-    this.bloomPass.strength = THREE.MathUtils.lerp(darkBloom, 0.0, dayBlend);
+    this.bloomPass.strength =
+      this.graphicsQuality === 'performance' ? 0 : THREE.MathUtils.lerp(darkBloom, 0.0, dayBlend);
+    this.bloomPass.enabled = this.graphicsQuality !== 'performance';
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.14, 1.06, dayBlend);
 
     this.romaniaMap.setFogColor(this.sceneBgColor);
@@ -398,6 +454,8 @@ export class Stage {
     this.selectedCityId = record.city.id;
     this.cityBeacons.setSelected(record.index);
     syncUrlHash(record.city.id);
+    this.callbacks.onAudioSelectTap?.();
+    this.callbacks.onAudioFlyIn?.();
     this.callbacks.onSelectCityChange?.(record.city, this.weatherMap.get(record.city.id));
 
     const offset = record.city.cameraOffset ?? { x: 0.6, y: 2.2, z: 2.85 };
@@ -442,6 +500,7 @@ export class Stage {
 
     this.isTransitioning = true;
     this.clearHoverState();
+    this.callbacks.onAudioCityEnter?.();
 
     this.selectedCityId = city.id;
     this.cityBeacons.setSelected(record.index);
@@ -527,6 +586,8 @@ export class Stage {
     this.activeCityScene.setSelectedZone(-1);
     syncUrlHash(sector.id);
     this.setCitySubView('sector');
+    this.callbacks.onAudioSelectTap?.();
+    this.callbacks.onAudioFlyIn?.();
 
     const bucWeather = this.weatherMap.get(this.activeCityScene.config.id);
     this.callbacks.onSelectZoneChange?.(null, undefined);
@@ -554,6 +615,7 @@ export class Stage {
     this.activeCityScene.setSelectedZone(-1);
     syncUrlHash(this.activeCityScene.config.id);
     this.setCitySubView('overview');
+    this.callbacks.onAudioZoomOut?.();
     this.callbacks.onSelectSectorChange?.(null, undefined);
     this.callbacks.onSelectZoneChange?.(null, undefined);
 
@@ -585,6 +647,7 @@ export class Stage {
 
     this.isTransitioning = true;
     this.clearHoverState();
+    this.callbacks.onAudioZoomOut?.();
 
     const pullPos = this.cameraController.camera.position.clone().add(new THREE.Vector3(0, 2.2, 2.4));
     const pullTarget = this.cameraController.controls.target.clone();
@@ -667,6 +730,8 @@ export class Stage {
     this.selectedZoneId = rec.zone.id;
     this.activeCityScene.setSelectedZone(rec.index);
     this.setCitySubView('zone');
+    this.callbacks.onAudioSelectTap?.();
+    this.callbacks.onAudioFlyIn?.();
 
     const bucWeather = this.weatherMap.get(this.activeCityScene.config.id);
     this.callbacks.onSelectZoneChange?.(rec.zone, bucWeather);
@@ -688,9 +753,11 @@ export class Stage {
       this.handleCityBackStep(false);
       return;
     }
+    const hadSelection = this.selectedCityId !== null;
     this.selectedCityId = null;
     this.cityBeacons?.setSelected(-1);
     syncUrlHash(null);
+    if (hadSelection) this.callbacks.onAudioZoomOut?.();
     this.callbacks.onSelectCityChange?.(null, undefined);
     void this.cameraController.resetOverview(1050);
   }
@@ -932,7 +999,8 @@ export class Stage {
 
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio =
+      this.graphicsQuality === 'performance' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
 
     this.cameraController.resize(width, height);
     this.atmosphere.setPixelRatio(pixelRatio);

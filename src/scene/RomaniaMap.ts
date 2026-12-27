@@ -46,12 +46,15 @@ export class RomaniaMap {
     uTime: { value: number };
     uMinorInterval: { value: number };
     uMajorInterval: { value: number };
+    uContourIntensity: { value: number };
     uFogColor: { value: THREE.Color };
     uFogDensity: { value: number };
     uHourUtc: { value: number };
     uSolarDecl: { value: number };
     uEqTimeMin: { value: number };
   } | null = null;
+
+  private contourIntensity = 0.75;
 
   private centerDayFactor = 0;
   private centerTwilightFactor = 0;
@@ -151,6 +154,7 @@ export class RomaniaMap {
       uTime: { value: 0 },
       uMinorInterval: { value: 0.068 },
       uMajorInterval: { value: 0.272 },
+      uContourIntensity: { value: this.contourIntensity * 1.33 },
       uFogColor: { value: new THREE.Color(fogColor) },
       uFogDensity: { value: fogDensity },
       uHourUtc: { value: 21.0 },
@@ -181,6 +185,7 @@ export class RomaniaMap {
         uniform float uTime;
         uniform float uMinorInterval;
         uniform float uMajorInterval;
+        uniform float uContourIntensity;
         uniform vec3 uFogColor;
         uniform float uFogDensity;
         uniform float uHourUtc;
@@ -327,7 +332,7 @@ export class RomaniaMap {
 
           float reliefMask = smoothstep(0.036, 0.115, vElevation);
           float ridgeBoost = mix(0.68, 1.22, smoothstep(0.20, 0.90, elevNorm));
-          float contourMask = (minorLine * 0.22 + majorLine * 0.44) * reliefMask * ridgeBoost;
+          float contourMask = (minorLine * 0.22 + majorLine * 0.44) * reliefMask * ridgeBoost * uContourIntensity;
 
           // Dark-mode luminous contours (silver-blue moonlight / champagne dusk)
           vec3 nightContour = vec3(0.46, 0.58, 0.72);
@@ -353,6 +358,14 @@ export class RomaniaMap {
         }
       `,
     });
+  }
+
+  public setContourIntensity(normalized01: number): void {
+    this.contourIntensity = Math.max(0, Math.min(1, normalized01));
+    if (this.terrainUniforms) {
+      // 75% default maps cleanly to 1.0x reference strength; 100% boosts slightly to 1.33x
+      this.terrainUniforms.uContourIntensity.value = this.contourIntensity * 1.33;
+    }
   }
 
   public setFogColor(color: THREE.Color): void {
