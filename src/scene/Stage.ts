@@ -25,8 +25,16 @@ import {
   type CityWeather,
 } from '../services/weather';
 
-const OBSIDIAN_BG = 0x05070c;
-const FOG_DENSITY = 0.0125;
+const BG_NIGHT = new THREE.Color(0x0e1017);
+const BG_DUSK = new THREE.Color(0x181614);
+const BG_DAY = new THREE.Color(0xf7efe2);
+const INITIAL_BG_HEX = 0x0e1017;
+const FOG_DENSITY = 0.0115;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
+  return t * t * (3 - 2 * t);
+}
 
 export type SceneMode = 'country' | 'city';
 export type CitySubView = 'overview' | 'sector' | 'zone';
@@ -88,6 +96,8 @@ export class Stage {
   private readonly atmosphere: Atmosphere;
   private readonly romaniaMap: RomaniaMap;
   private readonly callbacks: StageCallbacks;
+  private readonly sceneBgColor = new THREE.Color(INITIAL_BG_HEX);
+  private readonly sceneFog: THREE.FogExp2;
 
   private readonly countryLayers: MapLayer[] = [];
   private readonly cityScenes = new Map<string, CityScene>();
@@ -139,8 +149,9 @@ export class Stage {
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(OBSIDIAN_BG);
-    this.scene.fog = new THREE.FogExp2(OBSIDIAN_BG, FOG_DENSITY);
+    this.scene.background = this.sceneBgColor;
+    this.sceneFog = new THREE.FogExp2(INITIAL_BG_HEX, FOG_DENSITY);
+    this.scene.fog = this.sceneFog;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -151,7 +162,7 @@ export class Stage {
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.14;
     container.appendChild(this.renderer.domElement);
 
     this.cameraController = new CameraController(this.renderer.domElement, width, height);
@@ -174,8 +185,8 @@ export class Stage {
     const renderPass = new RenderPass(this.scene, this.cameraController.camera);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
-      0.45,
       0.38,
+      0.36,
       0.92,
     );
     const outputPass = new OutputPass();
@@ -186,6 +197,7 @@ export class Stage {
 
     const nowParts = getBucharestNowParts();
     this.solarState = computeSolarState(nowParts.fractionalHour, true, nowParts);
+    this.applySolarState(this.solarState);
 
     this.onResizeBound = this.handleResize.bind(this);
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
@@ -205,7 +217,7 @@ export class Stage {
   }
 
   public async init(): Promise<void> {
-    const terrainMesh = await this.romaniaMap.load(OBSIDIAN_BG, FOG_DENSITY);
+    const terrainMesh = await this.romaniaMap.load(this.sceneBgColor.getHex(), FOG_DENSITY);
     if (this.isDisposed) return;
 
     this.cityBeacons = new CityBeacons(ROMANIAN_CITIES, terrainMesh);
@@ -286,10 +298,31 @@ export class Stage {
 
   private applySolarState(solar: SolarState): void {
     this.solarState = solar;
+
+    const elev = solar.centerSunElevDeg;
+    const duskBlend = smoothstep(-7.0, 0.5, elev);
+    const dayBlend = smoothstep(0.5, 8.5, elev);
+
+    // Smoothly transition backdrop & fog across Warm Midnight (#0E1017) -> Warm Dusk (#181614) -> Daylight Ceramic (#F4F0E8)
+    this.sceneBgColor.copy(BG_NIGHT).lerp(BG_DUSK, duskBlend).lerp(BG_DAY, dayBlend);
+    this.sceneFog.color.copy(this.sceneBgColor);
+
+    // Modulate UnrealBloomPass cleanly down to 0.0 in Daylight Ceramic so bright alabaster never blows out
+    const darkBloom = THREE.MathUtils.lerp(0.38, 0.34, duskBlend);
+    this.bloomPass.strength = THREE.MathUtils.lerp(darkBloom, 0.0, dayBlend);
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.14, 1.06, dayBlend);
+
+    this.romaniaMap.setFogColor(this.sceneBgColor);
     this.romaniaMap.setSolarState(solar);
     this.cityBeacons?.setSolarState(solar);
     this.atmosphere.setSolarState(solar);
     this.weatherFX?.setLiveMode(solar.isLive);
+    this.weatherFX?.setSolarState(solar);
+
+    for (const cs of this.cityScenes.values()) {
+      cs.setFogColor(this.sceneBgColor);
+      cs.setSolarState(solar);
+    }
 
     document.documentElement.dataset.theme = solar.hudTheme;
     this.callbacks.onSolarChange?.(solar);
@@ -336,6 +369,8 @@ export class Stage {
     if (!config) return null;
 
     const sceneInstance = new CityScene(config);
+    sceneInstance.setFogColor(this.sceneBgColor);
+    sceneInstance.setSolarState(this.solarState);
     this.scene.add(sceneInstance.group);
     this.cityScenes.set(citySlug, sceneInstance);
     return sceneInstance;
@@ -414,7 +449,7 @@ export class Stage {
     // Do NOT open the Country CityPanel when diving into 3D București overview
     this.callbacks.onSelectCityChange?.(null, undefined);
 
-    const baseLoadTask = cityScene.ensureBaseLoaded(OBSIDIAN_BG, FOG_DENSITY);
+    const baseLoadTask = cityScene.ensureBaseLoaded(this.sceneBgColor.getHex(), FOG_DENSITY);
 
     const diveTarget = new THREE.Vector3(record.position.x, record.position.y + 0.05, record.position.z);
     const divePos = new THREE.Vector3(record.position.x + 0.25, record.position.y + 1.45, record.position.z + 1.85);
@@ -429,7 +464,7 @@ export class Stage {
     await Promise.all([flyTask, baseLoadTask]);
     if (this.isDisposed) return;
 
-    void cityScene.ensureAllDetailChunksLoaded(OBSIDIAN_BG, FOG_DENSITY);
+    void cityScene.ensureAllDetailChunksLoaded(this.sceneBgColor.getHex(), FOG_DENSITY);
 
     this.romaniaMap.group.visible = false;
     for (const layer of this.countryLayers) layer.setVisible(false);
@@ -481,7 +516,7 @@ export class Stage {
     if (sector.detailChunkId) {
       await this.activeCityScene.ensureDetailChunkLoaded(
         sector.detailChunkId,
-        OBSIDIAN_BG,
+        this.sceneBgColor.getHex(),
         FOG_DENSITY,
       );
       if (this.isDisposed) return;
@@ -617,7 +652,11 @@ export class Stage {
     if (!rec) return;
 
     if (rec.zone.chunk !== 'central') {
-      await this.activeCityScene.ensureDetailChunkLoaded(rec.zone.chunk, OBSIDIAN_BG, FOG_DENSITY);
+      await this.activeCityScene.ensureDetailChunkLoaded(
+        rec.zone.chunk,
+        this.sceneBgColor.getHex(),
+        FOG_DENSITY,
+      );
       if (this.isDisposed) return;
     }
 

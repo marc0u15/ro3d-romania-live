@@ -10,6 +10,13 @@ export interface CityBeaconRecord {
   position: THREE.Vector3;
 }
 
+// Warm Editorial 3-Phase Pin / Lantern Palette
+const PIN_DAY_TERRACOTTA = new THREE.Color(0xd97757);
+const PIN_DAY_HERO = new THREE.Color(0xb85234);
+const PIN_DUSK_CHAMPAGNE = new THREE.Color(0xe6b87a);
+const PIN_NIGHT_LANTERN = new THREE.Color(0xf2b35a);
+const PIN_SELECTED_WARM = new THREE.Color(0xffdfa0);
+
 export class CityBeacons implements MapLayer {
   public readonly group = new THREE.Group();
   public readonly records: CityBeaconRecord[] = [];
@@ -19,11 +26,12 @@ export class CityBeacons implements MapLayer {
   private readonly pillarMesh: THREE.InstancedMesh;
   private readonly ringMesh: THREE.InstancedMesh;
 
-  private readonly ringUniforms: { uTime: { value: number } };
-  private readonly pillarUniforms: { uTime: { value: number } };
+  private readonly ringUniforms: { uTime: { value: number }; uDayFactor: { value: number } };
+  private readonly pillarUniforms: { uTime: { value: number }; uDayFactor: { value: number } };
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   private readonly cityNightGlow: Float32Array;
+  private centerDayFactor = 0;
   private hoveredIndex = -1;
   private selectedIndex = -1;
   private readonly dummy = new THREE.Object3D();
@@ -56,7 +64,7 @@ export class CityBeacons implements MapLayer {
       });
     }
 
-    const coreGeom = new THREE.SphereGeometry(0.044, 14, 14);
+    const coreGeom = new THREE.SphereGeometry(0.046, 16, 16);
     const coreMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
       toneMapped: false,
@@ -66,14 +74,15 @@ export class CityBeacons implements MapLayer {
     this.group.add(this.coreMesh);
     this.disposables.push(coreGeom, coreMat);
 
-    const pillarGeom = new THREE.CylinderGeometry(0.006, 0.028, 0.35, 10, 1, true);
-    pillarGeom.translate(0, 0.175, 0);
-    this.pillarUniforms = { uTime: { value: 0 } };
+    // Subtle vertical light stem (NormalBlending so terracotta stays crisp on alabaster AND glows softly at night)
+    const pillarGeom = new THREE.CylinderGeometry(0.005, 0.024, 0.34, 10, 1, true);
+    pillarGeom.translate(0, 0.17, 0);
+    this.pillarUniforms = { uTime: { value: 0 }, uDayFactor: { value: 0 } };
     const pillarMat = new THREE.ShaderMaterial({
       uniforms: this.pillarUniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       side: THREE.DoubleSide,
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -83,7 +92,7 @@ export class CityBeacons implements MapLayer {
           #ifdef USE_INSTANCING_COLOR
             vInstanceCol = instanceColor;
           #else
-            vInstanceCol = vec3(0.961, 0.718, 0.259);
+            vInstanceCol = vec3(0.95, 0.70, 0.35);
           #endif
           vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
@@ -91,12 +100,15 @@ export class CityBeacons implements MapLayer {
       `,
       fragmentShader: /* glsl */ `
         uniform float uTime;
+        uniform float uDayFactor;
         varying vec2 vUv;
         varying vec3 vInstanceCol;
         void main() {
           float vertical = pow(1.0 - vUv.y, 1.85) * smoothstep(0.0, 0.08, vUv.y);
-          float shimmer = 0.88 + 0.12 * sin(uTime * 2.2 - vUv.y * 5.0);
-          gl_FragColor = vec4(vInstanceCol * 1.4, vertical * shimmer * 0.56);
+          float shimmer = 0.90 + 0.10 * sin(uTime * 2.0 - vUv.y * 4.5);
+          float gain = mix(1.32, 0.95, uDayFactor);
+          float alphaScale = mix(0.58, 0.42, uDayFactor);
+          gl_FragColor = vec4(vInstanceCol * gain, vertical * shimmer * alphaScale);
         }
       `,
     });
@@ -113,12 +125,12 @@ export class CityBeacons implements MapLayer {
     }
     ringGeom.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
 
-    this.ringUniforms = { uTime: { value: 0 } };
+    this.ringUniforms = { uTime: { value: 0 }, uDayFactor: { value: 0 } };
     const ringMat = new THREE.ShaderMaterial({
       uniforms: this.ringUniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       vertexShader: /* glsl */ `
         attribute float aPhase;
         varying vec2 vUv;
@@ -130,7 +142,7 @@ export class CityBeacons implements MapLayer {
           #ifdef USE_INSTANCING_COLOR
             vInstanceCol = instanceColor;
           #else
-            vInstanceCol = vec3(0.961, 0.718, 0.259);
+            vInstanceCol = vec3(0.95, 0.70, 0.35);
           #endif
           vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
@@ -138,6 +150,7 @@ export class CityBeacons implements MapLayer {
       `,
       fragmentShader: /* glsl */ `
         uniform float uTime;
+        uniform float uDayFactor;
         varying vec2 vUv;
         varying float vPhase;
         varying vec3 vInstanceCol;
@@ -146,15 +159,16 @@ export class CityBeacons implements MapLayer {
           float r = length(p);
           if (r > 1.0) discard;
 
-          float baseRing = smoothstep(0.32, 0.24, abs(r - 0.26)) * 0.42;
-          float coreGlow = exp(-r * r * 14.0) * 0.52;
+          float baseRing = smoothstep(0.30, 0.22, abs(r - 0.28)) * mix(0.46, 0.62, uDayFactor);
+          float coreGlow = exp(-r * r * 14.0) * mix(0.56, 0.24, uDayFactor);
 
-          float waveT = fract(uTime * 0.40 + vPhase);
-          float pulseR = mix(0.20, 0.96, waveT);
-          float pulseRing = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * 0.80;
+          float waveT = fract(uTime * 0.38 + vPhase);
+          float pulseR = mix(0.22, 0.96, waveT);
+          float pulseRing = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * mix(0.76, 0.52, uDayFactor);
 
           float alpha = clamp(baseRing + coreGlow + pulseRing, 0.0, 1.0);
-          gl_FragColor = vec4(vInstanceCol * 1.38, alpha * 0.72);
+          float gain = mix(1.30, 0.96, uDayFactor);
+          gl_FragColor = vec4(vInstanceCol * gain, alpha * mix(0.78, 0.68, uDayFactor));
         }
       `,
     });
@@ -183,6 +197,11 @@ export class CityBeacons implements MapLayer {
    * solar elevation so eastern cities (Danube Delta / Constanța) ignite before Banat.
    */
   public setSolarState(solar: SolarState): void {
+    const t = Math.min(Math.max((solar.centerSunElevDeg - 0.5) / 8.0, 0), 1);
+    this.centerDayFactor = t * t * (3 - 2 * t);
+    this.ringUniforms.uDayFactor.value = this.centerDayFactor;
+    this.pillarUniforms.uDayFactor.value = this.centerDayFactor;
+
     for (let i = 0; i < this.records.length; i++) {
       const { coords } = this.records[i].city;
       this.cityNightGlow[i] = computeCityNightGlow(coords.lat, coords.lon, solar);
@@ -223,13 +242,13 @@ export class CityBeacons implements MapLayer {
       const isSelected = i === this.selectedIndex;
       const nightGlow = this.cityNightGlow[i];
 
-      const heroBoost = city.has3DCity ? 1.38 : city.featured ? 1.08 : 0.86;
-      const solarScale = 0.72 + 0.34 * nightGlow;
-      const emphasis = (isSelected ? 1.48 : isHovered ? 1.35 : 1.0) * heroBoost * solarScale;
+      const heroBoost = city.has3DCity ? 1.38 : city.featured ? 1.08 : 0.88;
+      const solarScale = 0.86 + 0.18 * nightGlow;
+      const emphasis = (isSelected ? 1.46 : isHovered ? 1.34 : 1.0) * heroBoost * solarScale;
 
-      const bob = Math.sin(elapsedSec * 2.1 + i * 0.85) * 0.01;
+      const bob = Math.sin(elapsedSec * 1.9 + i * 0.85) * 0.008;
 
-      // Core orb: crisp non-blooming daytime pin -> HDR blooming amber-gold night beacon
+      // Core orb: crisp matte terracotta pin in Daylight Ceramic -> warm lantern-amber HDR glow at Midnight
       this.dummy.position.set(position.x, position.y + 0.056 + bob, position.z);
       this.dummy.rotation.set(0, 0, 0);
       this.dummy.scale.setScalar(emphasis);
@@ -237,41 +256,66 @@ export class CityBeacons implements MapLayer {
       this.coreMesh.setMatrixAt(i, this.dummy.matrix);
 
       if (isSelected) {
-        this.tmpColor.setRGB(2.6, 2.08, 1.05);
+        if (nightGlow < 0.35) {
+          this.tmpColor.setHex(0xb84828);
+        } else {
+          this.tmpColor.setRGB(2.25, 1.72, 0.92);
+        }
       } else if (isHovered) {
-        this.tmpColor.setRGB(2.45, 1.92, 0.9);
+        if (nightGlow < 0.35) {
+          this.tmpColor.setHex(0xc85838);
+        } else {
+          this.tmpColor.setRGB(2.1, 1.56, 0.82);
+        }
       } else {
-        const gain = THREE.MathUtils.lerp(0.68, city.has3DCity ? 2.28 : 1.88, nightGlow);
-        this.tmpColor.setRGB(gain, gain * 0.72, gain * 0.24);
+        // Per-city smooth editorial color: Terracotta (day) -> Champagne (dusk) -> Lantern Amber (night)
+        const baseDay = city.has3DCity ? PIN_DAY_HERO : PIN_DAY_TERRACOTTA;
+        const duskMix = Math.min(1, nightGlow * 2.0);
+        const nightMix = Math.max(0, (nightGlow - 0.45) / 0.55);
+        this.tmpColor
+          .copy(baseDay)
+          .lerp(PIN_DUSK_CHAMPAGNE, duskMix)
+          .lerp(PIN_NIGHT_LANTERN, nightMix);
+        // Multiply into HDR only when THIS city is in dusk/night so bloom triggers softly east-to-west
+        const hdrGain = THREE.MathUtils.lerp(0.96, city.has3DCity ? 2.05 : 1.76, nightGlow);
+        this.tmpColor.multiplyScalar(hdrGain);
       }
       this.coreMesh.setColorAt(i, this.tmpColor);
 
-      // Vertical pillar rises cleanly as dusk falls over THIS city
-      const pillarGain = isSelected || isHovered ? 1.0 : 0.22 + 0.78 * nightGlow;
+      // Vertical stem rises gently as dusk falls over THIS city
+      const pillarGain = isSelected || isHovered ? 1.0 : 0.28 + 0.72 * nightGlow;
       this.dummy.position.set(position.x, position.y + 0.01, position.z);
       this.dummy.scale.set(
-        (isSelected || isHovered ? 1.3 : 1.0) * (city.has3DCity ? 1.28 : 1.0),
-        (isSelected ? 1.55 : isHovered ? 1.35 : 1.0) * heroBoost * pillarGain,
-        (isSelected || isHovered ? 1.3 : 1.0) * (city.has3DCity ? 1.28 : 1.0),
+        (isSelected || isHovered ? 1.25 : 1.0) * (city.has3DCity ? 1.24 : 1.0),
+        (isSelected ? 1.48 : isHovered ? 1.3 : 1.0) * heroBoost * pillarGain,
+        (isSelected || isHovered ? 1.25 : 1.0) * (city.has3DCity ? 1.24 : 1.0),
       );
       this.dummy.updateMatrix();
       this.pillarMesh.setMatrixAt(i, this.dummy.matrix);
+
       this.tmpColor
-        .setHex(isSelected || isHovered ? 0xffd578 : city.has3DCity ? 0xffca58 : 0xf5b742)
-        .multiplyScalar(isSelected || isHovered ? 1.0 : 0.35 + 0.65 * nightGlow);
+        .copy(city.has3DCity ? PIN_DAY_HERO : PIN_DAY_TERRACOTTA)
+        .lerp(PIN_NIGHT_LANTERN, nightGlow);
+      if (isSelected || isHovered) {
+        this.tmpColor.lerp(PIN_SELECTED_WARM, 0.35 * nightGlow);
+      }
       this.pillarMesh.setColorAt(i, this.tmpColor);
 
-      // Pulsing ground ring intensifies at night
+      // Pulsing ground ring: crisp terracotta halo in daylight -> cozy amber lantern ring at night
       const ringScale =
-        (isSelected ? 1.45 : isHovered ? 1.28 : 0.55 + 0.45 * nightGlow) *
-        (city.has3DCity ? 1.42 : 0.95);
+        (isSelected ? 1.42 : isHovered ? 1.26 : 0.64 + 0.38 * nightGlow) *
+        (city.has3DCity ? 1.38 : 0.94);
       this.dummy.position.set(position.x, position.y + 0.015, position.z);
       this.dummy.scale.setScalar(ringScale);
       this.dummy.updateMatrix();
       this.ringMesh.setMatrixAt(i, this.dummy.matrix);
+
       this.tmpColor
-        .setHex(city.has3DCity && !isSelected ? 0x22d3ee : isSelected ? 0xffe094 : 0xf5b742)
-        .multiplyScalar(isSelected || isHovered ? 1.0 : 0.28 + 0.72 * nightGlow);
+        .copy(city.has3DCity ? PIN_DAY_HERO : PIN_DAY_TERRACOTTA)
+        .lerp(city.has3DCity ? PIN_DUSK_CHAMPAGNE : PIN_NIGHT_LANTERN, nightGlow);
+      if (isSelected) {
+        this.tmpColor.lerp(PIN_SELECTED_WARM, 0.45 * nightGlow);
+      }
       this.ringMesh.setColorAt(i, this.tmpColor);
 
       // Hit sphere remains full size day and night for effortless picking

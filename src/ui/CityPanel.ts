@@ -152,7 +152,8 @@ export class CityPanel {
 
       const iframe = document.createElement('iframe');
       iframe.className = 'city-panel__iframe';
-      iframe.src = getYouTubeEmbedUrl(yt.videoId, false);
+      // Single-city drawer plays live immediately (muted) while keeping iframe 100% unobstructed
+      iframe.src = getYouTubeEmbedUrl(yt.videoId, true, true);
       iframe.title = yt.title;
       iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
       iframe.allowFullscreen = true;
@@ -385,7 +386,7 @@ export class MultiCamWall {
       mediaBox.innerHTML = '';
       const iframe = document.createElement('iframe');
       iframe.className = 'multicam-tile__iframe';
-      iframe.src = getYouTubeEmbedUrl(cam.videoId, true);
+      iframe.src = getYouTubeEmbedUrl(cam.videoId, true, true);
       iframe.title = cam.title;
       iframe.allow =
         'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';

@@ -4,13 +4,44 @@ import type { SolarState } from './SolarLight';
 
 const RELIEF_MODEL_URL = '/models/romania_relief.glb';
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
+  return t * t * (3 - 2 * t);
+}
+
+// 3-Phase Warm Editorial Palette constants
+const PLINTH_NIGHT = new THREE.Color(0x13151d);
+const PLINTH_DUSK = new THREE.Color(0x211b16);
+const PLINTH_DAY = new THREE.Color(0xcfc2ac);
+
+const DANUBE_NIGHT_BASE = new THREE.Color(0x2d4e6b);
+const DANUBE_DUSK_BASE = new THREE.Color(0x3a5670);
+const DANUBE_DAY_BASE = new THREE.Color(0x5b7c99);
+const DANUBE_NIGHT_EMISSIVE = new THREE.Color(0x6e9bc2);
+const DANUBE_DUSK_EMISSIVE = new THREE.Color(0x5b82a6);
+
+const BORDER_NIGHT_BASE = new THREE.Color(0x3a4d64);
+const BORDER_DUSK_BASE = new THREE.Color(0x70563c);
+const BORDER_DAY_BASE = new THREE.Color(0x9a8d7a);
+const BORDER_NIGHT_EMISSIVE = new THREE.Color(0x7898b8);
+const BORDER_DUSK_EMISSIVE = new THREE.Color(0xd19b60);
+
+const SEA_NIGHT_BASE = new THREE.Color(0x0f1622);
+const SEA_DUSK_BASE = new THREE.Color(0x171c22);
+const SEA_DAY_BASE = new THREE.Color(0x9fb8c9);
+const SEA_NIGHT_EMISSIVE = new THREE.Color(0x162438);
+const SEA_DUSK_EMISSIVE = new THREE.Color(0x241d18);
+
 export class RomaniaMap {
   public readonly group = new THREE.Group();
   public terrainMesh: THREE.Mesh | null = null;
 
   private readonly disposables: Array<{ dispose: () => void }> = [];
+  private plinthMaterial: THREE.MeshStandardMaterial | null = null;
   private danubeMaterial: THREE.MeshStandardMaterial | null = null;
   private borderRimMaterial: THREE.MeshStandardMaterial | null = null;
+  private blackSeaMaterial: THREE.MeshStandardMaterial | null = null;
+
   private terrainUniforms: {
     uTime: { value: number };
     uMinorInterval: { value: number };
@@ -23,6 +54,8 @@ export class RomaniaMap {
   } | null = null;
 
   private centerDayFactor = 0;
+  private centerTwilightFactor = 0;
+  private readonly tmpColor = new THREE.Color();
 
   constructor() {
     this.group.name = 'RomaniaReliefRoot';
@@ -34,34 +67,36 @@ export class RomaniaMap {
 
     const terrainMat = this.createTerrainContourMaterial(fogColor, fogDensity);
     const plinthMat = new THREE.MeshStandardMaterial({
-      color: 0x070a12,
-      metalness: 0.28,
-      roughness: 0.36,
+      color: PLINTH_NIGHT.clone(),
+      metalness: 0.08,
+      roughness: 0.62,
     });
     const borderRimMat = new THREE.MeshStandardMaterial({
-      color: 0x0c3c4c,
-      emissive: new THREE.Color(0x22d3ee),
-      emissiveIntensity: 1.4,
+      color: BORDER_NIGHT_BASE.clone(),
+      emissive: BORDER_NIGHT_EMISSIVE.clone(),
+      emissiveIntensity: 0.72,
       metalness: 0.1,
-      roughness: 0.28,
+      roughness: 0.42,
     });
     const danubeMat = new THREE.MeshStandardMaterial({
-      color: 0x0d4a66,
-      emissive: new THREE.Color(0x38bdf8),
-      emissiveIntensity: 1.6,
-      metalness: 0.1,
-      roughness: 0.2,
+      color: DANUBE_NIGHT_BASE.clone(),
+      emissive: DANUBE_NIGHT_EMISSIVE.clone(),
+      emissiveIntensity: 1.05,
+      metalness: 0.08,
+      roughness: 0.28,
     });
     const blackSeaMat = new THREE.MeshStandardMaterial({
-      color: 0x050c18,
-      metalness: 0.34,
-      roughness: 0.14,
-      emissive: new THREE.Color(0x092438),
-      emissiveIntensity: 0.32,
+      color: SEA_NIGHT_BASE.clone(),
+      metalness: 0.18,
+      roughness: 0.28,
+      emissive: SEA_NIGHT_EMISSIVE.clone(),
+      emissiveIntensity: 0.22,
     });
 
+    this.plinthMaterial = plinthMat;
     this.danubeMaterial = danubeMat;
     this.borderRimMaterial = borderRimMat;
+    this.blackSeaMaterial = blackSeaMat;
     this.disposables.push(terrainMat, plinthMat, borderRimMat, danubeMat, blackSeaMat);
 
     gltf.scene.traverse((child) => {
@@ -114,8 +149,8 @@ export class RomaniaMap {
   ): THREE.ShaderMaterial {
     this.terrainUniforms = {
       uTime: { value: 0 },
-      uMinorInterval: { value: 0.062 },
-      uMajorInterval: { value: 0.248 },
+      uMinorInterval: { value: 0.068 },
+      uMajorInterval: { value: 0.272 },
       uFogColor: { value: new THREE.Color(fogColor) },
       uFogDensity: { value: fogDensity },
       uHourUtc: { value: 21.0 },
@@ -189,90 +224,127 @@ export class RomaniaMap {
           // Real local sun vector in Three.js map frame (+X East, +Y Up, +Z South)
           vec3 sunDir = normalize(vec3(
             -cosDecl * sinH,
-            max(sinElev, 0.05),
+            max(sinElev, 0.12),
             sinLat * cosDecl * cosH - cosLat * sinDecl
           ));
 
-          // Smooth solar regime transitions per fragment
-          float dayFactor = smoothstep(-5.5, 6.5, elevDeg);
-          // Warm golden-amber twilight terminator ribbon right around horizon (-4.5° .. +4.5°)
-          float twilightBand = exp(-pow((elevDeg + 0.2) / 3.6, 2.0));
+          // Smooth per-fragment transitions across Midnight -> Warm Dusk -> Daylight Ceramic
+          float duskBlend = smoothstep(-7.0, 0.5, elevDeg);
+          float dayBlend  = smoothstep(0.5, 8.5, elevDeg);
+          float twilightBand = exp(-pow((elevDeg - 0.5) / 4.2, 2.0));
 
           float elevNorm = clamp((vElevation - 0.035) / 1.115, 0.0, 1.0);
+          float slope = 1.0 - clamp(N.y, 0.0, 1.0);
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
 
-          // 1. NIGHT PALETTE — Deep matte obsidian-slate (#0A1120 -> #172540)
-          vec3 nightPlain = vec3(0.039, 0.067, 0.125);
-          vec3 nightBasin = vec3(0.058, 0.098, 0.180);
-          vec3 nightPeak  = vec3(0.090, 0.145, 0.251);
-          vec3 nightCrest = vec3(0.145, 0.235, 0.385);
+          // ------------------------------------------------------------------
+          // 1. WARM MIDNIGHT EDITORIAL — Velvety midnight-slate & silver moonlight
+          // ------------------------------------------------------------------
+          vec3 nightPlain = vec3(0.068, 0.084, 0.122);
+          vec3 nightBasin = vec3(0.098, 0.122, 0.174);
+          vec3 nightPeak  = vec3(0.155, 0.194, 0.270);
+          vec3 nightCrest = vec3(0.245, 0.302, 0.402);
 
           vec3 nightAlbedo = mix(nightPlain, nightBasin, smoothstep(0.04, 0.24, elevNorm));
           nightAlbedo = mix(nightAlbedo, nightPeak, smoothstep(0.24, 0.72, elevNorm));
           nightAlbedo = mix(nightAlbedo, nightCrest, smoothstep(0.70, 1.0, elevNorm));
 
-          vec3 moonDir = normalize(vec3(-0.62, 0.56, -0.55));
-          vec3 rimDir  = normalize(vec3(0.68, 0.32, 0.66));
+          vec3 moonDir = normalize(vec3(-0.56, 0.58, -0.59));
+          vec3 warmBackDir = normalize(vec3(0.62, 0.36, 0.69));
           float moonDiff = max(dot(N, moonDir), 0.0);
-          float rimDiff  = max(dot(N, rimDir), 0.0);
+          float backDiff = max(dot(N, warmBackDir), 0.0);
           vec3 halfMoon = normalize(moonDir + V);
-          float moonSpec = pow(max(dot(N, halfMoon), 0.0), 28.0) * (0.14 + 0.26 * elevNorm);
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
-          float slope = 1.0 - clamp(N.y, 0.0, 1.0);
+          float moonSpec = pow(max(dot(N, halfMoon), 0.0), 22.0) * (0.08 + 0.18 * elevNorm);
 
           vec3 nightLit =
-            nightAlbedo * (0.40 + 0.90 * moonDiff) +
-            vec3(0.09, 0.48, 0.62) * rimDiff * (0.12 + 0.24 * slope) +
-            vec3(0.45, 0.66, 0.92) * moonSpec +
-            vec3(0.06, 0.26, 0.36) * fresnel * (0.14 + 0.25 * elevNorm);
+            nightAlbedo * (0.42 + 0.86 * moonDiff) +
+            vec3(0.14, 0.19, 0.29) * backDiff * (0.14 + 0.22 * slope) +
+            vec3(0.68, 0.78, 0.92) * moonSpec +
+            vec3(0.16, 0.22, 0.32) * fresnel * (0.14 + 0.24 * elevNorm);
 
-          // 2. DAYLIGHT PALETTE — Refined dark-cartographic sunlit topographic relief
-          vec3 dayPlain = vec3(0.095, 0.165, 0.245);
-          vec3 dayBasin = vec3(0.135, 0.215, 0.305);
-          vec3 dayPeak  = vec3(0.215, 0.300, 0.405);
-          vec3 dayCrest = vec3(0.320, 0.425, 0.545);
+          // ------------------------------------------------------------------
+          // 2. WARM DUSK EDITORIAL — Espresso-bronze relief & golden-hour grazing sun
+          // ------------------------------------------------------------------
+          vec3 duskPlain = vec3(0.125, 0.104, 0.092);
+          vec3 duskBasin = vec3(0.175, 0.142, 0.118);
+          vec3 duskPeak  = vec3(0.275, 0.205, 0.150);
+          vec3 duskCrest = vec3(0.410, 0.295, 0.195);
 
-          vec3 dayAlbedo = mix(dayPlain, dayBasin, smoothstep(0.04, 0.24, elevNorm));
-          dayAlbedo = mix(dayAlbedo, dayPeak, smoothstep(0.24, 0.72, elevNorm));
-          dayAlbedo = mix(dayAlbedo, dayCrest, smoothstep(0.70, 1.0, elevNorm));
+          vec3 duskAlbedo = mix(duskPlain, duskBasin, smoothstep(0.04, 0.24, elevNorm));
+          duskAlbedo = mix(duskAlbedo, duskPeak, smoothstep(0.24, 0.72, elevNorm));
+          duskAlbedo = mix(duskAlbedo, duskCrest, smoothstep(0.70, 1.0, elevNorm));
 
           float sunDiff = max(dot(N, sunDir), 0.0);
           vec3 halfSun = normalize(sunDir + V);
-          float sunSpec = pow(max(dot(N, halfSun), 0.0), 22.0) * (0.12 + 0.24 * elevNorm);
+          float duskSpec = pow(max(dot(N, halfSun), 0.0), 18.0) * (0.10 + 0.22 * elevNorm);
 
-          vec3 sunTint = mix(vec3(1.0, 0.68, 0.36), vec3(0.95, 0.97, 1.0), smoothstep(2.0, 22.0, elevDeg));
-          vec3 dayLit =
-            dayAlbedo * (0.42 + 1.08 * sunDiff * sunTint) +
-            sunTint * sunSpec * 0.38 +
-            vec3(0.12, 0.30, 0.46) * fresnel * 0.16;
+          vec3 duskLit =
+            duskAlbedo * (0.38 + 0.96 * sunDiff * vec3(1.12, 0.84, 0.56)) +
+            vec3(0.92, 0.58, 0.32) * duskSpec * 0.52 +
+            vec3(0.85, 0.47, 0.34) * pow(sunDiff, 2.2) * (0.12 + 0.26 * elevNorm) +
+            vec3(0.26, 0.18, 0.13) * fresnel * 0.18;
 
-          // 3. GOLDEN-AMBER TWILIGHT TERMINATOR GLOW SWEEPING EAST -> WEST
-          vec3 twilightGlow = vec3(0.96, 0.54, 0.16) * twilightBand * (0.16 + 0.38 * sunDiff + 0.18 * elevNorm);
-          vec3 litColor = mix(nightLit, dayLit, dayFactor) + twilightGlow;
+          // ------------------------------------------------------------------
+          // 3. DAYLIGHT CERAMIC — Matte warm alabaster-sandstone gallery maquette
+          // ------------------------------------------------------------------
+          vec3 dayPlain = vec3(0.835, 0.780, 0.695); // warm sandstone plains (clean separation from alabaster backdrop)
+          vec3 dayBasin = vec3(0.775, 0.708, 0.610); // Transylvanian limestone basin
+          vec3 dayPeak  = vec3(0.665, 0.578, 0.468); // sculpted Carpathian clay-stone
+          vec3 dayCrest = vec3(0.545, 0.452, 0.348); // warm alpine sienna ridge crest
 
-          // 4. ANTI-ALIASED ANALYTICAL TOPOGRAPHIC CONTOUR LINES
+          vec3 dayAlbedo = mix(dayPlain, dayBasin, smoothstep(0.04, 0.24, elevNorm));
+          dayAlbedo = mix(dayAlbedo, dayPeak, smoothstep(0.24, 0.72, elevNorm));
+          dayAlbedo = mix(dayAlbedo, dayCrest, smoothstep(0.72, 1.0, elevNorm));
+
+          // Soft matte daylight hillshading with gentle warm-parchment sky bounce
+          vec3 daySunDir = normalize(mix(sunDir, vec3(-0.42, 0.76, 0.49), 0.38));
+          float dayDiff = max(dot(N, daySunDir), 0.0);
+          float dayWrap = clamp((dot(N, daySunDir) + 0.34) / 1.34, 0.0, 1.0);
+          float ambientOcc = 1.0 - slope * 0.28;
+
+          vec3 warmShadow = vec3(0.64, 0.58, 0.50);
+          vec3 warmSun    = vec3(1.04, 0.99, 0.92);
+          vec3 dayLit = dayAlbedo * mix(warmShadow, warmSun, dayWrap * 0.72 + dayDiff * 0.28) * ambientOcc;
+
+          // Combine the 3 editorial regimes smoothly per fragment
+          vec3 litColor = mix(nightLit, duskLit, duskBlend);
+          litColor = mix(litColor, dayLit, dayBlend);
+
+          // Subtle golden-terracotta grazing kiss right along the moving dawn/dusk terminator
+          vec3 terminatorKiss = vec3(0.88, 0.50, 0.24) * twilightBand * (0.08 + 0.24 * sunDiff + 0.14 * elevNorm);
+          litColor += terminatorKiss * (1.0 - dayBlend * 0.85);
+
+          // ------------------------------------------------------------------
+          // 4. ANTI-ALIASED EDITORIAL TOPOGRAPHIC CONTOUR LINES
+          // ------------------------------------------------------------------
           float minorCoord = vElevation / uMinorInterval;
           float minorDist = abs(fract(minorCoord - 0.5) - 0.5) / max(fwidth(minorCoord), 0.0001);
-          float minorLine = 1.0 - smoothstep(0.0, 1.35, minorDist);
+          float minorLine = 1.0 - smoothstep(0.0, 1.25, minorDist);
 
           float majorCoord = vElevation / uMajorInterval;
           float majorDist = abs(fract(majorCoord - 0.5) - 0.5) / max(fwidth(majorCoord), 0.0001);
-          float majorLine = 1.0 - smoothstep(0.0, 1.55, majorDist);
+          float majorLine = 1.0 - smoothstep(0.0, 1.45, majorDist);
 
-          float reliefMask = smoothstep(0.058, 0.135, vElevation);
-          float ridgeBoost = mix(0.65, 1.25, smoothstep(0.25, 0.92, elevNorm));
+          float reliefMask = smoothstep(0.036, 0.115, vElevation);
+          float ridgeBoost = mix(0.68, 1.22, smoothstep(0.20, 0.90, elevNorm));
+          float contourMask = (minorLine * 0.22 + majorLine * 0.44) * reliefMask * ridgeBoost;
 
-          vec3 nightContour = vec3(0.133, 0.827, 0.933); // #22D3EE
-          vec3 dayContour   = vec3(0.42, 0.78, 0.92);
-          vec3 contourCol = mix(nightContour, dayContour, dayFactor);
-          // Warm amber contour kiss right along the dawn/dusk terminator
-          contourCol = mix(contourCol, vec3(0.98, 0.72, 0.28), twilightBand * 0.55);
+          // Dark-mode luminous contours (silver-blue moonlight / champagne dusk)
+          vec3 nightContour = vec3(0.46, 0.58, 0.72);
+          vec3 duskContour  = vec3(0.84, 0.64, 0.42);
+          vec3 darkContourCol = mix(nightContour, duskContour, duskBlend);
+          vec3 darkWithContours = litColor + darkContourCol * contourMask * 0.52;
 
-          float contourVis = mix(0.82, 0.46, dayFactor);
-          float contourStrength = (minorLine * 0.20 + majorLine * 0.44) * reliefMask * ridgeBoost;
+          // Daylight Ceramic carved-stone contours (subtle warm stone ink etched onto sandstone)
+          vec3 dayStoneInk = vec3(0.38, 0.31, 0.23);
+          vec3 dayWithContours = mix(litColor, dayStoneInk, clamp(contourMask * 0.78, 0.0, 0.52));
 
-          vec3 finalColor = litColor + contourCol * contourStrength * contourVis;
-          // Keep terrain cleanly below HDR bloom threshold (0.92)
-          finalColor = min(finalColor, vec3(0.84));
+          vec3 finalColor = mix(darkWithContours, dayWithContours, dayBlend);
+
+          // Keep night/dusk terrain cleanly below HDR bloom threshold (0.92);
+          // in daylight bloom strength is 0.0 so matte ceramic tones breathe naturally.
+          float maxCap = mix(0.82, 0.96, dayBlend);
+          finalColor = min(finalColor, vec3(maxCap));
 
           float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
           finalColor = mix(finalColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -283,14 +355,52 @@ export class RomaniaMap {
     });
   }
 
+  public setFogColor(color: THREE.Color): void {
+    if (this.terrainUniforms) {
+      this.terrainUniforms.uFogColor.value.copy(color);
+    }
+  }
+
   public setSolarState(solar: SolarState): void {
     if (this.terrainUniforms) {
       this.terrainUniforms.uHourUtc.value = solar.hourUtc;
       this.terrainUniforms.uSolarDecl.value = solar.declinationRad;
       this.terrainUniforms.uEqTimeMin.value = solar.eqTimeMin;
     }
-    const t = Math.min(Math.max((solar.centerSunElevDeg + 5.5) / 12.0, 0), 1);
-    this.centerDayFactor = t * t * (3 - 2 * t);
+
+    const elev = solar.centerSunElevDeg;
+    const duskBlend = smoothstep(-7.0, 0.5, elev);
+    const dayBlend = smoothstep(0.5, 8.5, elev);
+    this.centerDayFactor = dayBlend;
+    this.centerTwilightFactor = Math.exp(-Math.pow((elev - 0.5) / 4.2, 2));
+
+    if (this.plinthMaterial) {
+      this.tmpColor.copy(PLINTH_NIGHT).lerp(PLINTH_DUSK, duskBlend).lerp(PLINTH_DAY, dayBlend);
+      this.plinthMaterial.color.copy(this.tmpColor);
+      this.plinthMaterial.roughness = THREE.MathUtils.lerp(0.56, 0.76, dayBlend);
+      this.plinthMaterial.metalness = THREE.MathUtils.lerp(0.12, 0.04, dayBlend);
+    }
+
+    if (this.danubeMaterial) {
+      this.tmpColor.copy(DANUBE_NIGHT_BASE).lerp(DANUBE_DUSK_BASE, duskBlend).lerp(DANUBE_DAY_BASE, dayBlend);
+      this.danubeMaterial.color.copy(this.tmpColor);
+      this.danubeMaterial.emissive.copy(DANUBE_NIGHT_EMISSIVE).lerp(DANUBE_DUSK_EMISSIVE, duskBlend);
+      this.danubeMaterial.roughness = THREE.MathUtils.lerp(0.24, 0.42, dayBlend);
+    }
+
+    if (this.borderRimMaterial) {
+      this.tmpColor.copy(BORDER_NIGHT_BASE).lerp(BORDER_DUSK_BASE, duskBlend).lerp(BORDER_DAY_BASE, dayBlend);
+      this.borderRimMaterial.color.copy(this.tmpColor);
+      this.borderRimMaterial.emissive.copy(BORDER_NIGHT_EMISSIVE).lerp(BORDER_DUSK_EMISSIVE, duskBlend);
+    }
+
+    if (this.blackSeaMaterial) {
+      this.tmpColor.copy(SEA_NIGHT_BASE).lerp(SEA_DUSK_BASE, duskBlend).lerp(SEA_DAY_BASE, dayBlend);
+      this.blackSeaMaterial.color.copy(this.tmpColor);
+      this.blackSeaMaterial.emissive.copy(SEA_NIGHT_EMISSIVE).lerp(SEA_DUSK_EMISSIVE, duskBlend);
+      this.blackSeaMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.22, 0.0, dayBlend);
+      this.blackSeaMaterial.roughness = THREE.MathUtils.lerp(0.26, 0.46, dayBlend);
+    }
   }
 
   public update(elapsedSec: number): void {
@@ -298,11 +408,18 @@ export class RomaniaMap {
       this.terrainUniforms.uTime.value = elapsedSec;
     }
     if (this.danubeMaterial) {
-      const baseInt = THREE.MathUtils.lerp(1.48, 0.95, this.centerDayFactor);
-      this.danubeMaterial.emissiveIntensity = baseInt + 0.2 * Math.sin(elapsedSec * 1.45);
+      const darkBase = THREE.MathUtils.lerp(1.05, 0.72, this.centerTwilightFactor);
+      const baseInt = THREE.MathUtils.lerp(darkBase, 0.0, this.centerDayFactor);
+      const breath = (1.0 - this.centerDayFactor) * 0.14 * Math.sin(elapsedSec * 1.25);
+      this.danubeMaterial.emissiveIntensity = Math.max(0, baseInt + breath);
     }
     if (this.borderRimMaterial) {
-      this.borderRimMaterial.emissiveIntensity = THREE.MathUtils.lerp(1.38, 0.86, this.centerDayFactor);
+      const darkRim = THREE.MathUtils.lerp(0.72, 0.58, this.centerTwilightFactor);
+      this.borderRimMaterial.emissiveIntensity = THREE.MathUtils.lerp(
+        darkRim,
+        0.0,
+        this.centerDayFactor,
+      );
     }
   }
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CityBeaconRecord } from './CityBeacons';
 import type { MapLayer } from './MapLayer';
+import type { SolarState } from './SolarLight';
 import type { CityWeather } from '../services/weather';
 
 function seededRand(seed: number): () => number {
@@ -14,7 +15,8 @@ function seededRand(seed: number): () => number {
 /**
  * Modular LIVE-only 3D Weather FX overlay above Romanian cities.
  * Implements `MapLayer` using 3 lightweight GPU Points draw calls (Snow, Rain, Mist).
- * Smoothly fades out whenever the Solar Time Slider leaves LIVE mode or user toggles off.
+ * Adapts smoothly across Daylight Ceramic, Warm Dusk, and Warm Midnight via `uDayFactor`
+ * and NormalBlending so weather particles stay cleanly legible on both parchment and midnight skies.
  */
 export class WeatherFX implements MapLayer {
   public readonly group = new THREE.Group();
@@ -30,6 +32,7 @@ export class WeatherFX implements MapLayer {
     uTime: { value: 0 },
     uPixelRatio: { value: 1 },
     uOpacity: { value: 0 },
+    uDayFactor: { value: 0 },
   };
 
   private countryVisible = true;
@@ -45,6 +48,11 @@ export class WeatherFX implements MapLayer {
 
   public setPixelRatio(pixelRatio: number): void {
     this.uniforms.uPixelRatio.value = pixelRatio;
+  }
+
+  public setSolarState(solar: SolarState): void {
+    const t = Math.min(Math.max((solar.centerSunElevDeg - 0.5) / 8.0, 0), 1);
+    this.uniforms.uDayFactor.value = t * t * (3 - 2 * t);
   }
 
   public setVisible(visible: boolean): void {
@@ -85,7 +93,7 @@ export class WeatherFX implements MapLayer {
       } else if (w.category === 'cloudy' || w.category === 'fog') {
         mistAnchors.push(rec);
       }
-      // 'clear' intentionally gets 0 particles so the golden beacon glows unobstructed
+      // 'clear' intentionally gets 0 particles so the city pin/beacon stands unobstructed
     }
 
     if (snowAnchors.length > 0) {
@@ -126,7 +134,7 @@ export class WeatherFX implements MapLayer {
         offsets[idx * 3 + 2] = Math.sin(ang) * rad;
 
         phases[idx] = rand() * Math.PI * 2;
-        sizes[idx] = 2.6 + rand() * 2.4;
+        sizes[idx] = 2.8 + rand() * 2.4;
         idx++;
       }
     }
@@ -141,7 +149,7 @@ export class WeatherFX implements MapLayer {
       uniforms: this.uniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       vertexShader: /* glsl */ `
         attribute vec3 aOffset;
         attribute float aPhase;
@@ -168,15 +176,18 @@ export class WeatherFX implements MapLayer {
       `,
       fragmentShader: /* glsl */ `
         uniform float uOpacity;
+        uniform float uDayFactor;
         varying float vLifeAlpha;
 
         void main() {
           vec2 uv = gl_PointCoord - vec2(0.5);
           float d = length(uv);
           if (d > 0.5) discard;
-          float soft = pow(smoothstep(0.5, 0.05, d), 1.6);
-          vec3 snowCol = mix(vec3(0.45, 0.88, 0.98), vec3(0.92, 0.97, 1.0), soft);
-          gl_FragColor = vec4(snowCol, soft * vLifeAlpha * uOpacity * 0.82);
+          float soft = pow(smoothstep(0.5, 0.05, d), 1.5);
+          vec3 nightSnow = mix(vec3(0.62, 0.74, 0.88), vec3(0.95, 0.94, 0.92), soft);
+          vec3 daySnow   = mix(vec3(0.45, 0.56, 0.68), vec3(0.98, 0.97, 0.95), soft);
+          vec3 snowCol   = mix(nightSnow, daySnow, uDayFactor);
+          gl_FragColor = vec4(snowCol, soft * vLifeAlpha * uOpacity * mix(0.84, 0.76, uDayFactor));
         }
       `,
     });
@@ -227,7 +238,7 @@ export class WeatherFX implements MapLayer {
       uniforms: this.uniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       vertexShader: /* glsl */ `
         attribute vec3 aOffset;
         attribute float aPhase;
@@ -241,7 +252,6 @@ export class WeatherFX implements MapLayer {
         void main() {
           float fallT = fract(aOffset.y / 0.68 - uTime * 1.35 + aPhase);
           float yPos = fallT * 0.68;
-          // Slight wind slant
           float slantX = (1.0 - fallT) * 0.09;
 
           vec3 worldPos = position + vec3(aOffset.x + slantX, yPos, aOffset.z);
@@ -254,15 +264,17 @@ export class WeatherFX implements MapLayer {
       `,
       fragmentShader: /* glsl */ `
         uniform float uOpacity;
+        uniform float uDayFactor;
         varying float vLifeAlpha;
 
         void main() {
-          // Angled slim vertical rain streak inside point quad
           vec2 uv = gl_PointCoord - vec2(0.5);
           float tiltX = uv.x + uv.y * 0.22;
           float streak = smoothstep(0.11, 0.015, abs(tiltX)) * smoothstep(0.5, 0.12, abs(uv.y));
           if (streak < 0.01) discard;
-          vec3 rainCol = vec3(0.28, 0.78, 0.98);
+          vec3 nightRain = vec3(0.46, 0.64, 0.82); // serene moonlight rain
+          vec3 dayRain   = vec3(0.28, 0.44, 0.58); // editorial slate-blue rain on parchment
+          vec3 rainCol   = mix(nightRain, dayRain, uDayFactor);
           gl_FragColor = vec4(rainCol, streak * vLifeAlpha * uOpacity * 0.72);
         }
       `,
@@ -314,6 +326,7 @@ export class WeatherFX implements MapLayer {
       uniforms: this.uniforms,
       transparent: true,
       depthWrite: false,
+      blending: THREE.NormalBlending,
       vertexShader: /* glsl */ `
         attribute vec3 aOffset;
         attribute float aPhase;
@@ -337,6 +350,7 @@ export class WeatherFX implements MapLayer {
       `,
       fragmentShader: /* glsl */ `
         uniform float uOpacity;
+        uniform float uDayFactor;
         varying float vPulse;
 
         void main() {
@@ -344,8 +358,10 @@ export class WeatherFX implements MapLayer {
           float d = length(uv);
           if (d > 0.5) discard;
           float wisp = exp(-d * d * 10.5) * smoothstep(0.5, 0.15, d);
-          vec3 mistCol = vec3(0.54, 0.68, 0.82);
-          gl_FragColor = vec4(mistCol, wisp * vPulse * uOpacity * 0.24);
+          vec3 nightMist = vec3(0.56, 0.64, 0.74);
+          vec3 dayMist   = vec3(0.58, 0.54, 0.48); // subtle warm stone cloud wisp in daylight
+          vec3 mistCol   = mix(nightMist, dayMist, uDayFactor);
+          gl_FragColor = vec4(mistCol, wisp * vPulse * uOpacity * mix(0.24, 0.22, uDayFactor));
         }
       `,
     });

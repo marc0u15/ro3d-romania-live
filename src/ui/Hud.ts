@@ -167,7 +167,7 @@ export class Hud {
 
     const title = document.createElement('span');
     title.className = 'hud-brand__title';
-    title.textContent = 'ROMÂNIA LIVE';
+    title.textContent = 'România Live';
     this.brandTitleEl = title;
 
     const clockSep = document.createElement('span');
@@ -209,6 +209,9 @@ export class Hud {
     multiCamBtn.title = 'Open 2×2 Click-to-Play Multi-Cam Wall';
     multiCamBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">⊞</span><span class="hud-btn-text">Multi-Cam</span>`;
     multiCamBtn.addEventListener('click', () => {
+      if (!(this.multiCamWall?.isOpen() ?? false)) {
+        this.cityPanel?.close();
+      }
       this.multiCamWall?.toggle();
       this.syncMultiCamButton();
     });
@@ -432,7 +435,7 @@ export class Hud {
     }
 
     searchPill.append(searchWrap, divider, quickRow);
-    countryDock.append(dropdown, solarPill, searchPill);
+    countryDock.append(dropdown, searchPill);
 
     // City Mode Bottom Dock: Sector 1–6 Pills + Horizontally Scrollable Camera Zones Bar
     const cityBottomDock = document.createElement('div');
@@ -450,7 +453,7 @@ export class Hud {
     this.cityZonesBarEl = cityZonesBar;
 
     cityBottomDock.append(citySectorsBar, cityZonesBar);
-    slotBottomCenter.append(countryDock, cityBottomDock);
+    slotBottomCenter.append(solarPill, countryDock, cityBottomDock);
 
     // -------------------------------------------------------------------------
     // SLOT 4: RIGHT (Glassmorphic City Live Panel Drawer)
@@ -850,7 +853,7 @@ export class Hud {
 
     if (this.brandTitleEl) {
       this.brandTitleEl.textContent =
-        isCity && cityConfig ? `${cityConfig.name.toUpperCase()} 3D` : 'ROMÂNIA LIVE';
+        isCity && cityConfig ? `${cityConfig.name} 3D` : 'România Live';
     }
     if (this.lodBadgeEl) {
       this.lodBadgeEl.classList.toggle('is-visible', isCity);

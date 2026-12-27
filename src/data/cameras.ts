@@ -156,9 +156,10 @@ export function getCameraSourceForBucurestiZone(
   };
 }
 
-export function getYouTubeEmbedUrl(videoId: string, autoplay = false): string {
+export function getYouTubeEmbedUrl(videoId: string, autoplay = false, mute = false): string {
   const auto = autoplay ? '1' : '0';
-  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${auto}&rel=0&modestbranding=1`;
+  const muteParam = mute ? '&mute=1' : '';
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${auto}${muteParam}&rel=0&modestbranding=1`;
 }
 
 export function getYouTubeThumbnailUrl(videoId: string): string {

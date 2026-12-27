@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { City3DConfig, CityCameraZone } from '../data/types';
+import type { SolarState } from './SolarLight';
 
 export interface CityZonePinRecord {
   index: number;
@@ -21,6 +22,57 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+// 3-Phase Warm Editorial Palette for 3D București & Sector 6 (Zero Matrix neon cyan)
+const BASE_NIGHT = new THREE.Color(0x13151d);
+const BASE_DUSK = new THREE.Color(0x211b16);
+const BASE_DAY = new THREE.Color(0xd5c9b6);
+
+const PARK_NIGHT = new THREE.Color(0x13221d);
+const PARK_DUSK = new THREE.Color(0x1d261d);
+const PARK_DAY = new THREE.Color(0xa6b69d);
+const PARK_EMISSIVE_NIGHT = new THREE.Color(0x162e26);
+const PARK_EMISSIVE_DUSK = new THREE.Color(0x24281b);
+
+const RIVER_NIGHT = new THREE.Color(0x2e4e6a);
+const RIVER_DUSK = new THREE.Color(0x3a5670);
+const RIVER_DAY = new THREE.Color(0x5b7c99);
+const RIVER_EMISSIVE_NIGHT = new THREE.Color(0x6e9bc2);
+const RIVER_EMISSIVE_DUSK = new THREE.Color(0x5c82a4);
+
+const MAJOR_NIGHT = new THREE.Color(0x6e4a1e);
+const MAJOR_DUSK = new THREE.Color(0x885428);
+const MAJOR_DAY = new THREE.Color(0xc47e5a);
+const MAJOR_EMISSIVE_NIGHT = new THREE.Color(0xf2b35a);
+const MAJOR_EMISSIVE_DUSK = new THREE.Color(0xe6a25c);
+
+const MINOR_NIGHT = new THREE.Color(0x3e3429);
+const MINOR_DUSK = new THREE.Color(0x543f2d);
+const MINOR_DAY = new THREE.Color(0x9a8c7b);
+const MINOR_EMISSIVE_NIGHT = new THREE.Color(0xc8a472);
+const MINOR_EMISSIVE_DUSK = new THREE.Color(0xd9925c);
+
+const SECTOR_NIGHT = new THREE.Color(0x4f6076);
+const SECTOR_DUSK = new THREE.Color(0x7c5e44);
+const SECTOR_DAY = new THREE.Color(0x8b7e6d);
+const SECTOR_EMISSIVE_NIGHT = new THREE.Color(0x8ea6c2);
+const SECTOR_EMISSIVE_DUSK = new THREE.Color(0xd6a26c);
+
+const LM_BODY_NIGHT = new THREE.Color(0x2a3140);
+const LM_BODY_DUSK = new THREE.Color(0x3c3128);
+const LM_BODY_DAY = new THREE.Color(0xe7dfd2);
+const LM_BODY_EMISSIVE_NIGHT = new THREE.Color(0x1d2332);
+const LM_BODY_EMISSIVE_DUSK = new THREE.Color(0x342419);
+
+const LM_GOLD_NIGHT = new THREE.Color(0xf2b35a);
+const LM_GOLD_DUSK = new THREE.Color(0xe6b87a);
+const LM_GOLD_DAY = new THREE.Color(0xd97757);
+
+// Former "Cyan" architectural glass/water accent (e.g. Parcul Drumul Taberei greenhouse domes, AFI glass atrium)
+// Restyled to serene moonlight-blue at night and architectural slate-glass in daylight
+const LM_GLASS_NIGHT = new THREE.Color(0x6e9bc2);
+const LM_GLASS_DUSK = new THREE.Color(0x86a3be);
+const LM_GLASS_DAY = new THREE.Color(0x5b7c99);
+
 interface SharedCityMaterials {
   baseMat: THREE.MeshStandardMaterial;
   parksMat: THREE.MeshStandardMaterial;
@@ -31,7 +83,7 @@ interface SharedCityMaterials {
   buildingsMat: THREE.ShaderMaterial;
   landmarkBodyMat: THREE.MeshStandardMaterial;
   landmarkGoldMat: THREE.MeshStandardMaterial;
-  landmarkCyanMat: THREE.MeshStandardMaterial;
+  landmarkGlassMat: THREE.MeshStandardMaterial;
 }
 
 export class CityScene {
@@ -50,12 +102,34 @@ export class CityScene {
   private isBaseLoaded = false;
   private materials: SharedCityMaterials | null = null;
 
+  private buildingsUniforms: {
+    uFogColor: { value: THREE.Color };
+    uFogDensity: { value: number };
+    uDuskFactor: { value: number };
+    uDayFactor: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+  } | null = null;
+
   private pinCoreMesh: THREE.InstancedMesh | null = null;
   private pinPillarMesh: THREE.InstancedMesh | null = null;
   private pinRingMesh: THREE.InstancedMesh | null = null;
-  private pinRingUniforms = { uTime: { value: 0 }, uLodOpacity: { value: 0 } };
-  private pinPillarUniforms = { uTime: { value: 0 }, uLodOpacity: { value: 0 } };
+  private pinRingUniforms = {
+    uTime: { value: 0 },
+    uLodOpacity: { value: 0 },
+    uDayFactor: { value: 0 },
+  };
+  private pinPillarUniforms = {
+    uTime: { value: 0 },
+    uLodOpacity: { value: 0 },
+    uDayFactor: { value: 0 },
+  };
   private pinCoreMat: THREE.MeshBasicMaterial | null = null;
+
+  private duskFactor = 0;
+  private dayFactor = 0;
+  private twilightFactor = 0;
+  private lastSolar: SolarState | null = null;
+  private currentFogColor = new THREE.Color(0x0e1017);
 
   private hoveredZoneIndex = -1;
   private selectedZoneIndex = -1;
@@ -84,74 +158,75 @@ export class CityScene {
 
   private ensureSharedMaterials(fogColor: number, fogDensity: number): SharedCityMaterials {
     if (this.materials) return this.materials;
+    this.currentFogColor.setHex(fogColor);
 
     const baseMat = new THREE.MeshStandardMaterial({
-      color: 0x070b14,
-      metalness: 0.06,
-      roughness: 0.86,
+      color: BASE_NIGHT.clone(),
+      metalness: 0.05,
+      roughness: 0.84,
     });
     const parksMat = new THREE.MeshStandardMaterial({
-      color: 0x08221b,
-      emissive: new THREE.Color(0x0d3d30),
-      emissiveIntensity: 0.36,
-      metalness: 0.08,
-      roughness: 0.72,
+      color: PARK_NIGHT.clone(),
+      emissive: PARK_EMISSIVE_NIGHT.clone(),
+      emissiveIntensity: 0.24,
+      metalness: 0.05,
+      roughness: 0.78,
     });
     const riverMat = new THREE.MeshStandardMaterial({
-      color: 0x0e4e6e,
-      emissive: new THREE.Color(0x38bdf8),
-      emissiveIntensity: 1.62,
-      metalness: 0.12,
-      roughness: 0.18,
+      color: RIVER_NIGHT.clone(),
+      emissive: RIVER_EMISSIVE_NIGHT.clone(),
+      emissiveIntensity: 1.02,
+      metalness: 0.08,
+      roughness: 0.26,
     });
     const majorRoadsMat = new THREE.MeshStandardMaterial({
-      color: 0x5c3c12,
-      emissive: new THREE.Color(0xf5b742),
-      emissiveIntensity: 1.26,
-      metalness: 0.1,
-      roughness: 0.32,
+      color: MAJOR_NIGHT.clone(),
+      emissive: MAJOR_EMISSIVE_NIGHT.clone(),
+      emissiveIntensity: 1.18,
+      metalness: 0.08,
+      roughness: 0.36,
     });
     const minorRoadsMat = new THREE.MeshStandardMaterial({
-      color: 0x0e3446,
-      emissive: new THREE.Color(0x22d3ee),
-      emissiveIntensity: 0.92,
-      metalness: 0.1,
-      roughness: 0.35,
+      color: MINOR_NIGHT.clone(),
+      emissive: MINOR_EMISSIVE_NIGHT.clone(),
+      emissiveIntensity: 0.62,
+      metalness: 0.08,
+      roughness: 0.42,
       transparent: true,
       opacity: 0,
       depthWrite: false,
     });
     const sectorBordersMat = new THREE.MeshStandardMaterial({
-      color: 0x1e5c78,
-      emissive: new THREE.Color(0x38bdf8),
-      emissiveIntensity: 0.98,
-      metalness: 0.12,
-      roughness: 0.3,
+      color: SECTOR_NIGHT.clone(),
+      emissive: SECTOR_EMISSIVE_NIGHT.clone(),
+      emissiveIntensity: 0.68,
+      metalness: 0.08,
+      roughness: 0.38,
       transparent: true,
-      opacity: 0.76,
+      opacity: 0.74,
       depthWrite: false,
     });
     const buildingsMat = this.createBuildingsShaderMaterial(fogColor, fogDensity);
     const landmarkBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x1b2b46,
-      emissive: new THREE.Color(0x101f36),
-      emissiveIntensity: 0.42,
-      metalness: 0.36,
-      roughness: 0.32,
+      color: LM_BODY_NIGHT.clone(),
+      emissive: LM_BODY_EMISSIVE_NIGHT.clone(),
+      emissiveIntensity: 0.32,
+      metalness: 0.16,
+      roughness: 0.48,
     });
     const landmarkGoldMat = new THREE.MeshStandardMaterial({
-      color: 0xf5b742,
-      emissive: new THREE.Color(0xf5b742),
-      emissiveIntensity: 1.82,
-      metalness: 0.18,
-      roughness: 0.22,
+      color: LM_GOLD_NIGHT.clone(),
+      emissive: LM_GOLD_NIGHT.clone(),
+      emissiveIntensity: 1.48,
+      metalness: 0.14,
+      roughness: 0.28,
     });
-    const landmarkCyanMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: new THREE.Color(0x22d3ee),
-      emissiveIntensity: 1.72,
-      metalness: 0.18,
-      roughness: 0.2,
+    const landmarkGlassMat = new THREE.MeshStandardMaterial({
+      color: LM_GLASS_NIGHT.clone(),
+      emissive: LM_GLASS_NIGHT.clone(),
+      emissiveIntensity: 1.12,
+      metalness: 0.14,
+      roughness: 0.24,
     });
 
     this.materials = {
@@ -164,7 +239,7 @@ export class CityScene {
       buildingsMat,
       landmarkBodyMat,
       landmarkGoldMat,
-      landmarkCyanMat,
+      landmarkGlassMat,
     };
 
     this.disposables.push(
@@ -177,10 +252,85 @@ export class CityScene {
       buildingsMat,
       landmarkBodyMat,
       landmarkGoldMat,
-      landmarkCyanMat,
+      landmarkGlassMat,
     );
 
+    if (this.lastSolar) {
+      this.applySolarToMaterials(this.lastSolar);
+    }
+
     return this.materials;
+  }
+
+  public setFogColor(color: THREE.Color): void {
+    this.currentFogColor.copy(color);
+    if (this.buildingsUniforms) {
+      this.buildingsUniforms.uFogColor.value.copy(color);
+    }
+  }
+
+  public setSolarState(solar: SolarState): void {
+    this.lastSolar = solar;
+    const elev = solar.centerSunElevDeg;
+    this.duskFactor = smoothstep(-7.0, 0.5, elev);
+    this.dayFactor = smoothstep(0.5, 8.5, elev);
+    this.twilightFactor = Math.exp(-Math.pow((elev - 0.5) / 4.2, 2));
+
+    this.pinRingUniforms.uDayFactor.value = this.dayFactor;
+    this.pinPillarUniforms.uDayFactor.value = this.dayFactor;
+
+    if (this.materials) {
+      this.applySolarToMaterials(solar);
+    }
+  }
+
+  private applySolarToMaterials(solar: SolarState): void {
+    const mats = this.materials;
+    if (!mats) return;
+
+    const dsk = this.duskFactor;
+    const day = this.dayFactor;
+
+    if (this.buildingsUniforms) {
+      this.buildingsUniforms.uDuskFactor.value = dsk;
+      this.buildingsUniforms.uDayFactor.value = day;
+      this.buildingsUniforms.uSunDir.value.copy(solar.centerSunDir);
+      this.buildingsUniforms.uFogColor.value.copy(this.currentFogColor);
+    }
+
+    mats.baseMat.color.copy(BASE_NIGHT).lerp(BASE_DUSK, dsk).lerp(BASE_DAY, day);
+    mats.baseMat.roughness = THREE.MathUtils.lerp(0.84, 0.78, day);
+
+    mats.parksMat.color.copy(PARK_NIGHT).lerp(PARK_DUSK, dsk).lerp(PARK_DAY, day);
+    mats.parksMat.emissive.copy(PARK_EMISSIVE_NIGHT).lerp(PARK_EMISSIVE_DUSK, dsk);
+    mats.parksMat.emissiveIntensity = THREE.MathUtils.lerp(0.24, 0.0, day);
+
+    mats.riverMat.color.copy(RIVER_NIGHT).lerp(RIVER_DUSK, dsk).lerp(RIVER_DAY, day);
+    mats.riverMat.emissive.copy(RIVER_EMISSIVE_NIGHT).lerp(RIVER_EMISSIVE_DUSK, dsk);
+
+    mats.majorRoadsMat.color.copy(MAJOR_NIGHT).lerp(MAJOR_DUSK, dsk).lerp(MAJOR_DAY, day);
+    mats.majorRoadsMat.emissive.copy(MAJOR_EMISSIVE_NIGHT).lerp(MAJOR_EMISSIVE_DUSK, dsk);
+
+    mats.minorRoadsMat.color.copy(MINOR_NIGHT).lerp(MINOR_DUSK, dsk).lerp(MINOR_DAY, day);
+    mats.minorRoadsMat.emissive.copy(MINOR_EMISSIVE_NIGHT).lerp(MINOR_EMISSIVE_DUSK, dsk);
+    mats.minorRoadsMat.emissiveIntensity = THREE.MathUtils.lerp(0.62, 0.0, day);
+
+    mats.sectorBordersMat.color.copy(SECTOR_NIGHT).lerp(SECTOR_DUSK, dsk).lerp(SECTOR_DAY, day);
+    mats.sectorBordersMat.emissive.copy(SECTOR_EMISSIVE_NIGHT).lerp(SECTOR_EMISSIVE_DUSK, dsk);
+    mats.sectorBordersMat.emissiveIntensity = THREE.MathUtils.lerp(0.68, 0.0, day);
+
+    mats.landmarkBodyMat.color.copy(LM_BODY_NIGHT).lerp(LM_BODY_DUSK, dsk).lerp(LM_BODY_DAY, day);
+    mats.landmarkBodyMat.emissive.copy(LM_BODY_EMISSIVE_NIGHT).lerp(LM_BODY_EMISSIVE_DUSK, dsk);
+    mats.landmarkBodyMat.emissiveIntensity = THREE.MathUtils.lerp(0.32, 0.0, day);
+    mats.landmarkBodyMat.roughness = THREE.MathUtils.lerp(0.46, 0.62, day);
+
+    mats.landmarkGoldMat.color.copy(LM_GOLD_NIGHT).lerp(LM_GOLD_DUSK, dsk).lerp(LM_GOLD_DAY, day);
+    mats.landmarkGoldMat.emissive.copy(LM_GOLD_NIGHT).lerp(LM_GOLD_DUSK, dsk);
+    mats.landmarkGoldMat.emissiveIntensity = THREE.MathUtils.lerp(1.48, 0.0, day);
+
+    mats.landmarkGlassMat.color.copy(LM_GLASS_NIGHT).lerp(LM_GLASS_DUSK, dsk).lerp(LM_GLASS_DAY, day);
+    mats.landmarkGlassMat.emissive.copy(LM_GLASS_NIGHT).lerp(LM_GLASS_DUSK, dsk);
+    mats.landmarkGlassMat.emissiveIntensity = THREE.MathUtils.lerp(1.05, 0.0, day);
   }
 
   public ensureBaseLoaded(fogColor: number, fogDensity: number): Promise<void> {
@@ -193,6 +343,9 @@ export class CityScene {
       }
       this.group.updateMatrixWorld(true);
       this.isBaseLoaded = true;
+      if (this.lastSolar) {
+        this.applySolarToMaterials(this.lastSolar);
+      }
     });
     return this.baseLoadPromise;
   }
@@ -269,7 +422,7 @@ export class CityScene {
         child.material = mats.buildingsMat;
       } else if (matches('City_Landmarks')) {
         const pickLandmarkMat = (matName: string): THREE.MeshStandardMaterial => {
-          if (matName.includes('Cyan')) return mats.landmarkCyanMat;
+          if (matName.includes('Cyan')) return mats.landmarkGlassMat;
           if (matName.includes('Accent') || matName.includes('Gold')) return mats.landmarkGoldMat;
           return mats.landmarkBodyMat;
         };
@@ -290,11 +443,16 @@ export class CityScene {
     fogColor: number,
     fogDensity: number,
   ): THREE.ShaderMaterial {
+    this.buildingsUniforms = {
+      uFogColor: { value: new THREE.Color(fogColor) },
+      uFogDensity: { value: fogDensity },
+      uDuskFactor: { value: this.duskFactor },
+      uDayFactor: { value: this.dayFactor },
+      uSunDir: { value: new THREE.Vector3(-0.45, 0.72, 0.52) },
+    };
+
     return new THREE.ShaderMaterial({
-      uniforms: {
-        uFogColor: { value: new THREE.Color(fogColor) },
-        uFogDensity: { value: fogDensity },
-      },
+      uniforms: this.buildingsUniforms,
       vertexShader: /* glsl */ `
         varying vec3 vWorldPos;
         varying vec3 vWorldNormal;
@@ -315,6 +473,9 @@ export class CityScene {
       fragmentShader: /* glsl */ `
         uniform vec3 uFogColor;
         uniform float uFogDensity;
+        uniform float uDuskFactor;
+        uniform float uDayFactor;
+        uniform vec3 uSunDir;
 
         varying vec3 vWorldPos;
         varying vec3 vWorldNormal;
@@ -327,32 +488,65 @@ export class CityScene {
 
           float hNorm = clamp(vHeight / 0.44, 0.0, 1.0);
           float isRoof = smoothstep(0.65, 0.92, N.y);
-
-          vec3 baseWall = vec3(0.036, 0.052, 0.088);
-          vec3 tallWall = vec3(0.082, 0.122, 0.205);
-          vec3 roofTint = vec3(0.115, 0.168, 0.275);
-
-          vec3 albedo = mix(baseWall, tallWall, hNorm);
-          albedo = mix(albedo, roofTint, isRoof * (0.45 + 0.45 * hNorm));
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
 
           float floorBand = smoothstep(0.35, 0.85, sin(vHeight * 115.0) * 0.5 + 0.5);
-          float windowGlow = (1.0 - isRoof) * floorBand * smoothstep(0.04, 0.20, vHeight) * 0.055;
+          float windowGlow = (1.0 - isRoof) * floorBand * smoothstep(0.04, 0.20, vHeight) * 0.07;
+          float streetBounce = exp(-vHeight * 9.5) * (1.0 - isRoof) * 0.13;
 
-          vec3 moonDir = normalize(vec3(-0.62, 0.58, -0.52));
-          vec3 rimDir  = normalize(vec3(0.68, 0.32, 0.65));
+          // 1. WARM MIDNIGHT EDITORIAL — Matte limestone-slate blocks + cozy warm lantern glow
+          vec3 nightWallLow  = vec3(0.088, 0.098, 0.128);
+          vec3 nightWallHigh = vec3(0.155, 0.175, 0.222);
+          vec3 nightRoof     = vec3(0.205, 0.232, 0.288);
+          vec3 nightAlbedo = mix(nightWallLow, nightWallHigh, hNorm);
+          nightAlbedo = mix(nightAlbedo, nightRoof, isRoof * (0.48 + 0.42 * hNorm));
+
+          vec3 moonDir = normalize(vec3(-0.56, 0.60, -0.57));
+          vec3 warmRim = normalize(vec3(0.65, 0.34, 0.67));
           float moonDiff = max(dot(N, moonDir), 0.0);
-          float rimDiff  = max(dot(N, rimDir), 0.0);
-          float fresnel  = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+          float rimDiff  = max(dot(N, warmRim), 0.0);
 
-          float streetBounce = exp(-vHeight * 9.5) * (1.0 - isRoof) * 0.11;
+          vec3 nightLit =
+            nightAlbedo * (0.44 + 0.82 * moonDiff) +
+            vec3(0.18, 0.23, 0.32) * rimDiff * 0.18 +
+            vec3(0.32, 0.42, 0.56) * fresnel * isRoof * 0.22 +
+            vec3(0.95, 0.70, 0.35) * (streetBounce + windowGlow);
 
-          vec3 lit =
-            albedo * (0.42 + 0.88 * moonDiff) +
-            vec3(0.08, 0.42, 0.58) * rimDiff * 0.16 +
-            vec3(0.18, 0.34, 0.56) * fresnel * isRoof * 0.26 +
-            vec3(0.96, 0.72, 0.26) * (streetBounce + windowGlow);
+          // 2. WARM DUSK EDITORIAL — Warm smoked espresso-limestone + golden hour grazing light
+          vec3 duskWallLow  = vec3(0.145, 0.122, 0.104);
+          vec3 duskWallHigh = vec3(0.245, 0.198, 0.158);
+          vec3 duskRoof     = vec3(0.315, 0.252, 0.195);
+          vec3 duskAlbedo = mix(duskWallLow, duskWallHigh, hNorm);
+          duskAlbedo = mix(duskAlbedo, duskRoof, isRoof * (0.45 + 0.45 * hNorm));
 
-          lit = min(lit, vec3(0.82));
+          vec3 duskSun = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.24), uSunDir.z));
+          float duskDiff = max(dot(N, duskSun), 0.0);
+
+          vec3 duskLit =
+            duskAlbedo * (0.42 + 0.88 * duskDiff * vec3(1.12, 0.86, 0.60)) +
+            vec3(0.88, 0.56, 0.32) * fresnel * isRoof * 0.20 +
+            vec3(0.92, 0.64, 0.34) * (streetBounce * 0.85 + windowGlow * 0.72);
+
+          // 3. DAYLIGHT CERAMIC — Tactile warm limestone architectural maquette blocks
+          vec3 dayWallLow  = vec3(0.768, 0.725, 0.664);
+          vec3 dayWallHigh = vec3(0.845, 0.806, 0.748);
+          vec3 dayRoof     = vec3(0.905, 0.875, 0.825);
+          vec3 dayAlbedo = mix(dayWallLow, dayWallHigh, hNorm);
+          dayAlbedo = mix(dayAlbedo, dayRoof, isRoof * (0.55 + 0.38 * hNorm));
+
+          vec3 daySun = normalize(mix(duskSun, vec3(-0.42, 0.78, 0.46), 0.45));
+          float dayDiff = max(dot(N, daySun), 0.0);
+          float dayWrap = clamp((dot(N, daySun) + 0.36) / 1.36, 0.0, 1.0);
+          // Subtle base contact occlusion near street level
+          float streetAO = mix(0.84, 1.0, smoothstep(0.0, 0.12, vHeight));
+
+          vec3 dayLit = dayAlbedo * mix(vec3(0.72, 0.67, 0.61), vec3(1.02, 0.99, 0.94), dayWrap * 0.74 + dayDiff * 0.26) * streetAO;
+
+          vec3 lit = mix(nightLit, duskLit, uDuskFactor);
+          lit = mix(lit, dayLit, uDayFactor);
+
+          float maxCap = mix(0.82, 0.96, uDayFactor);
+          lit = min(lit, vec3(maxCap));
 
           float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
           lit = mix(lit, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -397,7 +591,7 @@ export class CityScene {
       uniforms: this.pinPillarUniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       side: THREE.DoubleSide,
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -407,7 +601,7 @@ export class CityScene {
           #ifdef USE_INSTANCING_COLOR
             vInstanceCol = instanceColor;
           #else
-            vInstanceCol = vec3(0.133, 0.827, 0.933);
+            vInstanceCol = vec3(0.85, 0.47, 0.34);
           #endif
           gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         }
@@ -415,12 +609,14 @@ export class CityScene {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform float uLodOpacity;
+        uniform float uDayFactor;
         varying vec2 vUv;
         varying vec3 vInstanceCol;
         void main() {
           float fade = pow(1.0 - vUv.y, 1.4) * smoothstep(0.0, 0.08, vUv.y);
-          float pulse = 0.88 + 0.12 * sin(uTime * 2.8 - vUv.y * 6.0);
-          gl_FragColor = vec4(vInstanceCol * 1.4, fade * pulse * 0.65 * uLodOpacity);
+          float pulse = 0.88 + 0.12 * sin(uTime * 2.4 - vUv.y * 5.5);
+          float gain = mix(1.32, 0.96, uDayFactor);
+          gl_FragColor = vec4(vInstanceCol * gain, fade * pulse * mix(0.68, 0.52, uDayFactor) * uLodOpacity);
         }
       `,
     });
@@ -440,7 +636,7 @@ export class CityScene {
       uniforms: this.pinRingUniforms,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       vertexShader: /* glsl */ `
         attribute float aPhase;
         varying vec2 vUv;
@@ -452,7 +648,7 @@ export class CityScene {
           #ifdef USE_INSTANCING_COLOR
             vInstanceCol = instanceColor;
           #else
-            vInstanceCol = vec3(0.133, 0.827, 0.933);
+            vInstanceCol = vec3(0.85, 0.47, 0.34);
           #endif
           gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         }
@@ -460,6 +656,7 @@ export class CityScene {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform float uLodOpacity;
+        uniform float uDayFactor;
         varying vec2 vUv;
         varying float vPhase;
         varying vec3 vInstanceCol;
@@ -467,11 +664,12 @@ export class CityScene {
           vec2 p = (vUv - 0.5) * 2.0;
           float r = length(p);
           if (r > 1.0) discard;
-          float inner = smoothstep(0.26, 0.19, abs(r - 0.24)) * 0.55;
-          float waveT = fract(uTime * 0.48 + vPhase);
+          float inner = smoothstep(0.26, 0.19, abs(r - 0.24)) * 0.58;
+          float waveT = fract(uTime * 0.45 + vPhase);
           float pulseR = mix(0.22, 0.96, waveT);
-          float wave = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * 0.9;
-          gl_FragColor = vec4(vInstanceCol * 1.45, clamp(inner + wave, 0.0, 1.0) * 0.82 * uLodOpacity);
+          float wave = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * 0.85;
+          float gain = mix(1.36, 0.96, uDayFactor);
+          gl_FragColor = vec4(vInstanceCol * gain, clamp(inner + wave, 0.0, 1.0) * mix(0.82, 0.68, uDayFactor) * uLodOpacity);
         }
       `,
     });
@@ -516,7 +714,7 @@ export class CityScene {
     width: number,
     height: number,
   ): ProjectedSectorLabel[] {
-    // True OSM Sector 1–6 labels shine in Macro Zoom (dist > 8) and fade completely out in Street Close Zoom
+    // True OSM Sector 1–6 labels shine in Macro Zoom (dist > 8) and fade cleanly out in Street Close Zoom
     const labelOpacity = Math.max(0, 1.0 - this.closeLod * 1.25);
     const result: ProjectedSectorLabel[] = [];
     if (labelOpacity <= 0.01) return result;
@@ -527,7 +725,7 @@ export class CityScene {
       if (this.tmpVec.z > 1) continue;
       const sx = (this.tmpVec.x * 0.5 + 0.5) * width;
       const sy = (-this.tmpVec.y * 0.5 + 0.5) * height;
-      if (sx < 40 || sx > width - 40 || sy < 64 || sy > height - 86) continue;
+      if (sx < 40 || sx > width - 40 || sy < 64 || sy > height - 118) continue;
       result.push({
         id: s.id,
         name: s.name,
@@ -544,13 +742,20 @@ export class CityScene {
 
     this.closeLod = 1.0 - smoothstep(6.0, 8.2, cameraDist);
 
-    this.materials.riverMat.emissiveIntensity = 1.48 + 0.24 * Math.sin(elapsedSec * 1.5);
-    this.materials.majorRoadsMat.emissiveIntensity = 1.2 + 0.1 * Math.sin(elapsedSec * 0.9);
+    const nightFactor = 1.0 - this.dayFactor;
+    const riverBase = THREE.MathUtils.lerp(1.05, 0.72, this.twilightFactor);
+    this.materials.riverMat.emissiveIntensity =
+      Math.max(0, THREE.MathUtils.lerp(riverBase, 0.0, this.dayFactor) + nightFactor * 0.16 * Math.sin(elapsedSec * 1.4));
+
+    const roadBase = THREE.MathUtils.lerp(1.22, 0.96, this.twilightFactor);
+    this.materials.majorRoadsMat.emissiveIntensity =
+      Math.max(0, THREE.MathUtils.lerp(roadBase, 0.0, this.dayFactor) + nightFactor * 0.08 * Math.sin(elapsedSec * 0.9));
+
     // Keep OSM Sector 1–6 borders crisp in macro view and subtle in close street view
-    this.materials.sectorBordersMat.opacity = 0.78 - this.closeLod * 0.42;
+    this.materials.sectorBordersMat.opacity = (0.76 - this.closeLod * 0.42) * THREE.MathUtils.lerp(1.0, 0.85, this.dayFactor);
 
     const showMinor = this.closeLod > 0.01;
-    this.materials.minorRoadsMat.opacity = this.closeLod * 0.84;
+    this.materials.minorRoadsMat.opacity = this.closeLod * THREE.MathUtils.lerp(0.76, 0.68, this.dayFactor);
     for (const m of this.minorRoadsMeshes) {
       m.visible = showMinor;
     }
@@ -572,6 +777,7 @@ export class CityScene {
     }
 
     const lodScale = 0.45 + 0.55 * this.closeLod;
+    const isLight = this.dayFactor > 0.5;
 
     for (let i = 0; i < this.zoneRecords.length; i++) {
       const { position, zone } = this.zoneRecords[i];
@@ -579,37 +785,49 @@ export class CityScene {
       const isSelected = i === this.selectedZoneIndex;
       const isS6 = zone.sector === 'Sector 6';
       const emphasis = (isSelected ? 1.38 : isHovered ? 1.26 : 1.0) * lodScale;
-      const bob = Math.sin(elapsedSec * 2.4 + i * 1.1) * 0.018;
+      const bob = Math.sin(elapsedSec * 2.2 + i * 1.1) * 0.016;
 
       this.dummy.position.set(position.x, position.y + 0.16 + bob, position.z);
-      this.dummy.rotation.set(0, elapsedSec * 0.9 + i, 0);
+      this.dummy.rotation.set(0, elapsedSec * 0.8 + i, 0);
       this.dummy.scale.setScalar(emphasis);
       this.dummy.updateMatrix();
       this.pinCoreMesh.setMatrixAt(i, this.dummy.matrix);
 
-      if (isSelected) {
-        this.tmpColor.setRGB(2.4, 1.95, 0.95);
+      if (isLight) {
+        this.tmpColor.setHex(isSelected ? 0xb0482a : isHovered ? 0xc85838 : isS6 ? 0xd97757 : 0x5b7c99);
+      } else if (isSelected) {
+        this.tmpColor.setRGB(2.25, 1.72, 0.92);
       } else if (isHovered) {
-        this.tmpColor.setRGB(1.15, 2.35, 2.55);
+        this.tmpColor.setRGB(2.1, 1.56, 0.84);
       } else if (isS6) {
-        this.tmpColor.setRGB(0.65, 2.15, 2.35);
+        this.tmpColor.setRGB(1.92, 1.36, 0.72);
       } else {
-        this.tmpColor.setRGB(0.42, 1.9, 2.2);
+        this.tmpColor.setRGB(1.48, 1.12, 0.78);
       }
       this.pinCoreMesh.setColorAt(i, this.tmpColor);
 
       this.dummy.position.set(position.x, Math.max(0.02, position.y - 0.3), position.z);
       this.dummy.rotation.set(0, 0, 0);
       this.dummy.scale.set(
-        isSelected || isHovered ? 1.3 : 1.0,
+        isSelected || isHovered ? 1.28 : 1.0,
         lodScale,
-        isSelected || isHovered ? 1.3 : 1.0,
+        isSelected || isHovered ? 1.28 : 1.0,
       );
       this.dummy.updateMatrix();
       this.pinPillarMesh.setMatrixAt(i, this.dummy.matrix);
       this.pinPillarMesh.setColorAt(
         i,
-        this.tmpColor.setHex(isSelected ? 0xf5b742 : 0x22d3ee),
+        this.tmpColor.setHex(
+          isLight
+            ? isS6 || isSelected
+              ? 0xd97757
+              : 0x5b7c99
+            : isSelected
+              ? 0xf2b35a
+              : isS6
+                ? 0xe6b87a
+                : 0xd97757,
+        ),
       );
 
       this.dummy.position.set(position.x, 0.028, position.z);
@@ -618,7 +836,17 @@ export class CityScene {
       this.pinRingMesh.setMatrixAt(i, this.dummy.matrix);
       this.pinRingMesh.setColorAt(
         i,
-        this.tmpColor.setHex(isSelected ? 0xf5b742 : 0x22d3ee),
+        this.tmpColor.setHex(
+          isLight
+            ? isS6 || isSelected
+              ? 0xd97757
+              : 0x5b7c99
+            : isSelected
+              ? 0xf2b35a
+              : isS6
+                ? 0xe6b87a
+                : 0xd97757,
+        ),
       );
 
       this.dummy.position.set(position.x, position.y + 0.14, position.z);
