@@ -13,6 +13,11 @@ import { computeSolarState, type SolarState } from './SolarLight';
 import type { MapLayer } from './MapLayer';
 import { ROMANIAN_CITIES } from '../data/cities';
 import { getCity3DConfig } from '../data/cityRegistry';
+import {
+  getVerifiedLiveStreamsForBucurestiZone,
+  hasVerifiedLive247Stream,
+} from '../data/cameras';
+import { fetchNearbyWindyWebcams, type WindyWebcam } from '../services/webcams';
 import type {
   City3DConfig,
   CityCameraZone,
@@ -66,6 +71,7 @@ export interface StageCallbacks {
   onSelectCityChange?: (city: RomanianCity | null, weather: CityWeather | undefined) => void;
   onSelectSectorChange?: (sector: CitySectorLabel | null, weather: CityWeather | undefined) => void;
   onSelectZoneChange?: (zone: CityCameraZone | null, weather: CityWeather | undefined) => void;
+  onSelectWindyGpsCam?: (cam: WindyWebcam | null, weather: CityWeather | undefined) => void;
   onCityLodFrame?: (lod: CityLodHudState) => void;
   onSolarChange?: (solar: SolarState) => void;
   onWeatherLoaded?: (weatherMap: ReadonlyMap<string, CityWeather>) => void;
@@ -118,12 +124,14 @@ export class Stage {
   private isTransitioning = false;
 
   private isLiveSolar = true;
+  private live247Only = false;
   private moodOverride: MoodOverride = 'auto';
   private graphicsQuality: GraphicsQuality = 'auto';
   private solarState: SolarState;
   private liveClockTimerId: number | null = null;
 
   private pointerHoverIndex = -1;
+  private pointerHoverWindyIndex = -1;
   private externalHoverIndex = -1;
   private pendingCityId: string | null = null;
   private selectedCityId: string | null = null;
@@ -350,6 +358,18 @@ export class Stage {
     this.weatherFX?.setUserEnabled(enabled);
   }
 
+  public setLive247Only(enabled: boolean): void {
+    this.live247Only = enabled;
+    this.cityBeacons?.setLive247Only(enabled);
+  }
+
+  public enterBucuresti3D(): void {
+    const buc = ROMANIAN_CITIES.find((c) => c.id === 'bucuresti');
+    if (buc) {
+      void this.enter3DCity(buc, true);
+    }
+  }
+
   private applySolarState(solar: SolarState): void {
     this.solarState = solar;
 
@@ -441,7 +461,7 @@ export class Stage {
     const record = this.cityBeacons.getRecordById(cityId);
     if (!record) return;
 
-    if (record.city.has3DCity && getCity3DConfig(record.city.id)) {
+    if (record.city.has3DCity && getCity3DConfig(record.city.id) && !this.live247Only) {
       void this.enter3DCity(record.city, true);
       return;
     }
@@ -473,12 +493,14 @@ export class Stage {
     void this.cameraController.flyTo(cameraPos, targetPos, 1100);
   }
 
-  /** Random Teleport: smoothly flies to a random Romanian city and opens its panel */
+  /** Random Teleport: smoothly flies to a random Romanian city (respecting Live 24/7 Only filter) */
   public randomTeleport(): void {
     if (this.isTransitioning) return;
-    const candidates = ROMANIAN_CITIES.filter(
-      (c) => !c.has3DCity && c.id !== this.selectedCityId,
-    );
+    const candidates = ROMANIAN_CITIES.filter((c) => {
+      if (c.id === this.selectedCityId) return false;
+      if (this.live247Only) return hasVerifiedLive247Stream(c.id);
+      return !c.has3DCity;
+    });
     if (candidates.length === 0) return;
     const picked = candidates[Math.floor(Math.random() * candidates.length)];
     if (this.mode === 'city') {
@@ -524,6 +546,14 @@ export class Stage {
     if (this.isDisposed) return;
 
     void cityScene.ensureAllDetailChunksLoaded(this.sceneBgColor.getHex(), FOG_DENSITY);
+
+    // Fetch real București Windy webcams in the background and plot them at their TRUE GPS coordinates
+    void fetchNearbyWindyWebcams(44.4355, 26.1025, 8).then((res) => {
+      if (this.isDisposed) return;
+      if (res.cams.length > 0) {
+        cityScene.setWindyCameraPins(res.cams);
+      }
+    });
 
     this.romaniaMap.group.visible = false;
     for (const layer of this.countryLayers) layer.setVisible(false);
@@ -613,11 +643,13 @@ export class Stage {
     this.selectedSectorId = null;
     this.selectedZoneId = null;
     this.activeCityScene.setSelectedZone(-1);
+    this.activeCityScene.setSelectedWindyCam(-1);
     syncUrlHash(this.activeCityScene.config.id);
     this.setCitySubView('overview');
     this.callbacks.onAudioZoomOut?.();
     this.callbacks.onSelectSectorChange?.(null, undefined);
     this.callbacks.onSelectZoneChange?.(null, undefined);
+    this.callbacks.onSelectWindyGpsCam?.(null, undefined);
 
     const { macroCameraPos, macroCameraTarget } = this.activeCityScene.config;
     void this.cameraController.flyTo(
@@ -794,9 +826,11 @@ export class Stage {
 
   private clearHoverState(): void {
     this.pointerHoverIndex = -1;
+    this.pointerHoverWindyIndex = -1;
     this.externalHoverIndex = -1;
     this.cityBeacons?.setHovered(-1);
     this.activeCityScene?.setHoveredZone(-1);
+    this.activeCityScene?.setHoveredWindyCam(-1);
     this.container.style.cursor = '';
     this.callbacks.onHoverChange?.(null);
   }
@@ -826,19 +860,46 @@ export class Stage {
     this.pointerNdc.y = -((event.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1;
 
     const hitIndex = this.pickInteractiveIndex();
-    if (hitIndex < 0) return;
+    if (hitIndex >= 0) {
+      if (this.mode === 'country' && this.cityBeacons) {
+        this.selectCountryCity(this.cityBeacons.records[hitIndex].city.id);
+      } else if (this.mode === 'city' && this.activeCityScene?.zoneRecords[hitIndex]) {
+        void this.flyToCityZone(this.activeCityScene.zoneRecords[hitIndex].zone.id);
+      }
+      return;
+    }
 
-    if (this.mode === 'country' && this.cityBeacons) {
-      this.selectCountryCity(this.cityBeacons.records[hitIndex].city.id);
-    } else if (this.mode === 'city' && this.activeCityScene?.zoneRecords[hitIndex]) {
-      void this.flyToCityZone(this.activeCityScene.zoneRecords[hitIndex].zone.id);
+    const windyIdx = this.pickWindyGpsCamIndex();
+    if (windyIdx >= 0 && this.mode === 'city' && this.activeCityScene?.windyCamRecords[windyIdx]) {
+      const rec = this.activeCityScene.windyCamRecords[windyIdx];
+      this.activeCityScene.setSelectedZone(-1);
+      this.activeCityScene.setSelectedWindyCam(rec.index);
+      this.setCitySubView('zone');
+      this.callbacks.onAudioSelectTap?.();
+      this.callbacks.onAudioFlyIn?.();
+      const bucWeather = this.weatherMap.get(this.activeCityScene.config.id);
+      this.callbacks.onSelectWindyGpsCam?.(rec.cam, bucWeather);
+      const target = new THREE.Vector3(rec.position.x, rec.position.y * 0.45, rec.position.z);
+      const camPos = new THREE.Vector3(rec.position.x + 1.4, rec.position.y + 1.9, rec.position.z + 2.2);
+      void this.cameraController.flyTo(camPos, target, 900);
     }
   }
 
   private handlePointerLeave(): void {
     this.isPointerOverCanvas = false;
     this.pointerHoverIndex = -1;
+    this.pointerHoverWindyIndex = -1;
     this.syncHoverVisuals();
+  }
+
+  private pickWindyGpsCamIndex(): number {
+    if (this.mode !== 'city' || !this.activeCityScene?.windyCamHitMesh) return -1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.cameraController.camera);
+    const hits = this.raycaster.intersectObject(this.activeCityScene.windyCamHitMesh, false);
+    if (hits.length > 0 && hits[0].instanceId !== undefined) {
+      return hits[0].instanceId;
+    }
+    return -1;
   }
 
   private pickInteractiveIndex(): number {
@@ -869,8 +930,10 @@ export class Stage {
   private updatePointerHover(): void {
     if (!this.isPointerOverCanvas) return;
     const nextIdx = this.pickInteractiveIndex();
-    if (nextIdx !== this.pointerHoverIndex) {
+    const nextWindyIdx = nextIdx < 0 ? this.pickWindyGpsCamIndex() : -1;
+    if (nextIdx !== this.pointerHoverIndex || nextWindyIdx !== this.pointerHoverWindyIndex) {
       this.pointerHoverIndex = nextIdx;
+      this.pointerHoverWindyIndex = nextWindyIdx;
       this.syncHoverVisuals();
     }
   }
@@ -882,19 +945,23 @@ export class Stage {
     if (this.mode === 'country') {
       this.cityBeacons?.setHovered(activeHover);
       this.activeCityScene?.setHoveredZone(-1);
+      this.activeCityScene?.setHoveredWindyCam(-1);
     } else {
       this.activeCityScene?.setHoveredZone(activeHover);
+      this.activeCityScene?.setHoveredWindyCam(this.pointerHoverWindyIndex);
       this.cityBeacons?.setHovered(-1);
     }
 
-    this.container.style.cursor = this.pointerHoverIndex >= 0 ? 'pointer' : '';
+    this.container.style.cursor =
+      this.pointerHoverIndex >= 0 || this.pointerHoverWindyIndex >= 0 ? 'pointer' : '';
     this.emitTooltipPosition();
   }
 
   private emitTooltipPosition(): void {
     const activeHover =
       this.pointerHoverIndex >= 0 ? this.pointerHoverIndex : this.externalHoverIndex;
-    if (activeHover < 0) {
+    const activeWindy = this.mode === 'city' ? this.pointerHoverWindyIndex : -1;
+    if (activeHover < 0 && activeWindy < 0) {
       this.callbacks.onHoverChange?.(null);
       return;
     }
@@ -916,6 +983,7 @@ export class Stage {
         ? `${Math.round(w.temperatureC)}°C · ${w.conditionLabel} · ${Math.round(w.windSpeedKmh)} km/h`
         : undefined;
 
+      const hasLive247 = hasVerifiedLive247Stream(record.city.id);
       this.callbacks.onHoverChange?.({
         kind: 'country-city',
         title: record.city.name,
@@ -923,7 +991,13 @@ export class Stage {
         metaLeft: `${record.city.elevationM} m`,
         metaRight: `${record.city.coords.lat.toFixed(2)}°N, ${record.city.coords.lon.toFixed(2)}°E`,
         weatherLine,
-        badge: record.city.has3DCity ? '3D CITY' : undefined,
+        badge: record.city.has3DCity
+          ? this.live247Only
+            ? '● LIVE 24/7'
+            : '3D CITY'
+          : hasLive247
+            ? '● LIVE 24/7'
+            : undefined,
         screenX: (this.projectedVec.x * 0.5 + 0.5) * width,
         screenY: (-this.projectedVec.y * 0.5 + 0.5) * height,
       });
@@ -931,6 +1005,28 @@ export class Stage {
     }
 
     if (this.mode === 'city' && this.activeCityScene) {
+      if (activeWindy >= 0) {
+        const wRec = this.activeCityScene.windyCamRecords[activeWindy];
+        if (!wRec) return;
+        this.projectedVec.set(wRec.position.x, wRec.position.y + 0.28, wRec.position.z);
+        this.projectedVec.project(this.cameraController.camera);
+        if (this.projectedVec.z > 1) {
+          this.callbacks.onHoverChange?.(null);
+          return;
+        }
+        this.callbacks.onHoverChange?.({
+          kind: 'city-zone',
+          title: wRec.cam.title,
+          subtitle: 'Real GPS Webcam · Windy',
+          metaLeft: wRec.cam.livePlayerUrl ? '● LIVE 24/7' : '⏱ 24h TIME-LAPSE',
+          metaRight: `${(wRec.cam.lat ?? 44.43).toFixed(4)}°N`,
+          badge: 'GPS CAM',
+          screenX: (this.projectedVec.x * 0.5 + 0.5) * width,
+          screenY: (-this.projectedVec.y * 0.5 + 0.5) * height,
+        });
+        return;
+      }
+
       const rec = this.activeCityScene.zoneRecords[activeHover];
       if (!rec) return;
       this.projectedVec.set(rec.position.x, rec.position.y + 0.32, rec.position.z);
@@ -939,13 +1035,14 @@ export class Stage {
         this.callbacks.onHoverChange?.(null);
         return;
       }
+      const hasExactLive = getVerifiedLiveStreamsForBucurestiZone(rec.zone.id).length > 0;
       this.callbacks.onHoverChange?.({
         kind: 'city-zone',
         title: rec.zone.name,
         subtitle: rec.zone.sector,
         metaLeft: rec.zone.tagline,
         metaRight: `${rec.zone.coords.lat.toFixed(4)}°N`,
-        badge: 'CAM ZONE',
+        badge: hasExactLive ? '● LIVE 24/7' : '3D LANDMARK',
         screenX: (this.projectedVec.x * 0.5 + 0.5) * width,
         screenY: (-this.projectedVec.y * 0.5 + 0.5) * height,
       });
@@ -987,7 +1084,11 @@ export class Stage {
       });
     }
 
-    if (this.pointerHoverIndex >= 0 || this.externalHoverIndex >= 0) {
+    if (
+      this.pointerHoverIndex >= 0 ||
+      this.pointerHoverWindyIndex >= 0 ||
+      this.externalHoverIndex >= 0
+    ) {
       this.emitTooltipPosition();
     }
 

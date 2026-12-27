@@ -79,8 +79,8 @@ function normalizeWindyWebcam(raw, originLat, originLon) {
   const camLon = Number(loc.longitude);
   const distanceKm =
     Number.isFinite(camLat) && Number.isFinite(camLon)
-      ? Math.round(haversineKm(originLat, originLon, camLat, camLon) * 10) / 10
-      : 0;
+      ? Math.round(haversineKm(originLat, originLon, camLat, camLon) * 100) / 100
+      : 999;
 
   const currentImg = raw.images?.current ?? {};
   const previewUrl =
@@ -91,6 +91,7 @@ function normalizeWindyWebcam(raw, originLat, originLon) {
         : '';
 
   const player = raw.player ?? {};
+  const livePlayerUrl = extractPlayerUrl(player.live);
   const dayPlayerUrl = extractPlayerUrl(player.day);
   const monthPlayerUrl = extractPlayerUrl(player.month);
   const webcamUrl =
@@ -104,8 +105,11 @@ function normalizeWindyWebcam(raw, originLat, originLon) {
     id,
     title: String(raw.title ?? 'Public Webcam').trim(),
     city: String(loc.city || loc.region || '').trim(),
+    lat: Number.isFinite(camLat) ? camLat : null,
+    lon: Number.isFinite(camLon) ? camLon : null,
     distanceKm,
     previewUrl,
+    livePlayerUrl,
     dayPlayerUrl,
     monthPlayerUrl,
     webcamUrl,
@@ -124,9 +128,12 @@ export async function queryWindyWebcams(lat, lon, radius = 25, rootDir = process
 
   const clampedLat = Math.max(-90, Math.min(90, lat));
   const clampedLon = Math.max(-180, Math.min(180, lon));
-  const clampedRadius = Math.max(1, Math.min(250, Math.round(radius)));
+  // Keep exact requested max distance (e.g. 1.2 km for in-city landmarks);
+  // query Windy with ceil integer km and strictly filter by Haversine distance <= maxDistanceKm.
+  const maxDistanceKm = Math.max(0.2, Math.min(250, radius));
+  const apiRadiusKm = Math.max(1, Math.min(250, Math.ceil(maxDistanceKm)));
 
-  const cacheKey = `${clampedLat.toFixed(3)},${clampedLon.toFixed(3)},${clampedRadius}`;
+  const cacheKey = `${clampedLat.toFixed(3)},${clampedLon.toFixed(3)},${maxDistanceKm.toFixed(2)}`;
   const now = Date.now();
   const hit = cache.get(cacheKey);
   if (hit && hit.expiresAt > now) {
@@ -135,8 +142,8 @@ export async function queryWindyWebcams(lat, lon, radius = 25, rootDir = process
 
   const endpoint =
     `https://api.windy.com/webcams/api/v3/webcams` +
-    `?nearby=${clampedLat.toFixed(4)},${clampedLon.toFixed(4)},${clampedRadius}` +
-    `&include=images,player,location&limit=4`;
+    `?nearby=${clampedLat.toFixed(4)},${clampedLon.toFixed(4)},${apiRadiusKm}` +
+    `&include=images,player,location&limit=6`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -161,8 +168,14 @@ export async function queryWindyWebcams(lat, lon, radius = 25, rootDir = process
     const activeCams = list
       .filter((w) => w && w.status === 'active')
       .map((w) => normalizeWindyWebcam(w, clampedLat, clampedLon))
-      .filter((w) => w.id && (w.previewUrl || w.dayPlayerUrl || w.monthPlayerUrl))
-      .sort((a, b) => a.distanceKm - b.distanceKm);
+      .filter(
+        (w) =>
+          w.id &&
+          w.distanceKm <= maxDistanceKm &&
+          (w.previewUrl || w.livePlayerUrl || w.dayPlayerUrl || w.monthPlayerUrl),
+      )
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+      .slice(0, 4);
 
     const payload = { configured: true, cams: activeCams };
 

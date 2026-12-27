@@ -2,10 +2,17 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { City3DConfig, CityCameraZone } from '../data/types';
 import type { SolarState } from './SolarLight';
+import type { WindyWebcam } from '../services/webcams';
 
 export interface CityZonePinRecord {
   index: number;
   zone: CityCameraZone;
+  position: THREE.Vector3;
+}
+
+export interface CityWindyCamPinRecord {
+  index: number;
+  cam: WindyWebcam;
   position: THREE.Vector3;
 }
 
@@ -91,6 +98,12 @@ export class CityScene {
   public readonly config: City3DConfig;
   public readonly zoneRecords: CityZonePinRecord[] = [];
   public zoneHitMesh: THREE.InstancedMesh | null = null;
+  public readonly windyCamRecords: CityWindyCamPinRecord[] = [];
+  public windyCamHitMesh: THREE.InstancedMesh | null = null;
+  private windyCamCoreMesh: THREE.InstancedMesh | null = null;
+  private windyCamCoreMat: THREE.MeshBasicMaterial | null = null;
+  private hoveredWindyCamIndex = -1;
+  private selectedWindyCamIndex = -1;
 
   private readonly loader = new GLTFLoader();
   private readonly disposables: Array<{ dispose: () => void }> = [];
@@ -705,6 +718,87 @@ export class CityScene {
     this.selectedZoneIndex = index;
   }
 
+  public setHoveredWindyCam(index: number): void {
+    this.hoveredWindyCamIndex = index;
+  }
+
+  public setSelectedWindyCam(index: number): void {
+    this.selectedWindyCamIndex = index;
+  }
+
+  /**
+   * Plots real nearby Windy webcams at their TRUE WGS84 GPS coordinates inside 3D București,
+   * strictly separate from our 3D architectural landmark pins.
+   */
+  public setWindyCameraPins(cams: readonly WindyWebcam[]): void {
+    if (this.windyCamCoreMesh) {
+      this.group.remove(this.windyCamCoreMesh);
+      this.windyCamCoreMesh.geometry.dispose();
+      this.windyCamCoreMesh = null;
+    }
+    if (this.windyCamCoreMat) {
+      this.windyCamCoreMat.dispose();
+      this.windyCamCoreMat = null;
+    }
+    if (this.windyCamHitMesh) {
+      this.group.remove(this.windyCamHitMesh);
+      this.windyCamHitMesh.geometry.dispose();
+      if (!Array.isArray(this.windyCamHitMesh.material)) {
+        this.windyCamHitMesh.material.dispose();
+      }
+      this.windyCamHitMesh = null;
+    }
+
+    this.windyCamRecords.length = 0;
+
+    // Only plot cams whose true GPS falls inside the sculpted 3D București maquette extents
+    const valid = cams.filter(
+      (c) =>
+        typeof c.lat === 'number' &&
+        typeof c.lon === 'number' &&
+        c.lat >= 44.412 &&
+        c.lat <= 44.475 &&
+        c.lon >= 26.022 &&
+        c.lon <= 26.122,
+    );
+    if (valid.length === 0) return;
+
+    for (let i = 0; i < valid.length; i++) {
+      const cam = valid[i];
+      const p = this.config.latLonToScene(cam.lat as number, cam.lon as number, 0.28);
+      this.windyCamRecords.push({
+        index: i,
+        cam,
+        position: new THREE.Vector3(p.x, p.y, p.z),
+      });
+    }
+
+    const coreGeom = new THREE.SphereGeometry(0.056, 12, 12);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    });
+    this.windyCamCoreMat = coreMat;
+    const coreMesh = new THREE.InstancedMesh(coreGeom, coreMat, valid.length);
+    coreMesh.name = 'CityWindyGpsCamPins';
+    this.windyCamCoreMesh = coreMesh;
+    this.group.add(coreMesh);
+
+    const hitGeom = new THREE.SphereGeometry(0.24, 10, 10);
+    const hitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
+    const hitMesh = new THREE.InstancedMesh(hitGeom, hitMat, valid.length);
+    hitMesh.name = 'CityWindyGpsCamHits';
+    this.windyCamHitMesh = hitMesh;
+    this.group.add(hitMesh);
+  }
+
   public getCloseLod(): number {
     return this.closeLod;
   }
@@ -863,9 +957,56 @@ export class CityScene {
     if (this.pinCoreMesh.instanceColor) this.pinCoreMesh.instanceColor.needsUpdate = true;
     if (this.pinPillarMesh.instanceColor) this.pinPillarMesh.instanceColor.needsUpdate = true;
     if (this.pinRingMesh.instanceColor) this.pinRingMesh.instanceColor.needsUpdate = true;
+
+    // Update optional real-GPS Windy camera pins inside 3D București
+    if (this.windyCamCoreMesh && this.windyCamHitMesh && this.windyCamRecords.length > 0) {
+      for (let i = 0; i < this.windyCamRecords.length; i++) {
+        const { position } = this.windyCamRecords[i];
+        const isHov = i === this.hoveredWindyCamIndex;
+        const isSel = i === this.selectedWindyCamIndex;
+        const scale = isSel ? 1.42 : isHov ? 1.28 : 1.0;
+        const bob = Math.sin(elapsedSec * 2.0 + i * 1.4) * 0.014;
+
+        this.dummy.position.set(position.x, position.y + 0.12 + bob, position.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.setScalar(scale);
+        this.dummy.updateMatrix();
+        this.windyCamCoreMesh.setMatrixAt(i, this.dummy.matrix);
+
+        if (isLight) {
+          this.tmpColor.setHex(isSel || isHov ? 0x3b6384 : 0x5b7c99);
+        } else {
+          this.tmpColor.setRGB(isSel || isHov ? 0.72 : 0.48, isSel || isHov ? 1.15 : 0.82, isSel || isHov ? 1.55 : 1.18);
+        }
+        this.windyCamCoreMesh.setColorAt(i, this.tmpColor);
+
+        this.dummy.position.set(position.x, position.y + 0.12, position.z);
+        this.dummy.scale.setScalar(1.0);
+        this.dummy.updateMatrix();
+        this.windyCamHitMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.windyCamCoreMesh.instanceMatrix.needsUpdate = true;
+      this.windyCamHitMesh.instanceMatrix.needsUpdate = true;
+      if (this.windyCamCoreMesh.instanceColor) this.windyCamCoreMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   public dispose(): void {
+    if (this.windyCamCoreMesh) {
+      this.windyCamCoreMesh.geometry.dispose();
+      this.windyCamCoreMesh = null;
+    }
+    if (this.windyCamCoreMat) {
+      this.windyCamCoreMat.dispose();
+      this.windyCamCoreMat = null;
+    }
+    if (this.windyCamHitMesh) {
+      this.windyCamHitMesh.geometry.dispose();
+      if (!Array.isArray(this.windyCamHitMesh.material)) {
+        this.windyCamHitMesh.material.dispose();
+      }
+      this.windyCamHitMesh = null;
+    }
     for (const d of this.disposables) {
       d.dispose();
     }

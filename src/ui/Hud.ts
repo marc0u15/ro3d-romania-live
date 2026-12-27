@@ -1,8 +1,14 @@
 import { normalizeSearchText } from '../data/cities';
 import {
+  LIVE_247_CITY_IDS,
   getCameraSourceForBucurestiZone,
   getCameraSourceForCity,
+  getVerifiedLiveStreamsForBucurestiSector,
+  getVerifiedLiveStreamsForBucurestiZone,
+  getVerifiedLiveStreamsForCity,
+  hasVerifiedLive247Stream,
 } from '../data/cameras';
+import type { WindyWebcam } from '../services/webcams';
 import type {
   City3DConfig,
   CityCameraZone,
@@ -36,6 +42,8 @@ export interface HudOptions {
   onSolarHourInput: (hour: number) => void;
   onResetLiveSolar: () => void;
   onToggleWeatherFx: (enabled: boolean) => void;
+  onToggleLive247Only: (enabled: boolean) => void;
+  onEnterBucuresti3D: () => void;
   onToggleMute: () => void;
   onSettingsChange: (settings: AppSettings) => void;
   onSelectTap: () => void;
@@ -61,6 +69,7 @@ export class Hud {
   private activeCityConfig: City3DConfig | null = null;
   private searchOpen = false;
   private weatherFxEnabled = true;
+  private live247Only = false;
   private isLiveSolar = true;
   private filteredCities: RomanianCity[] = [];
   private weatherMap: ReadonlyMap<string, CityWeather> = new Map();
@@ -74,6 +83,8 @@ export class Hud {
   private brandTitleEl: HTMLSpanElement | null = null;
   private clockEl: HTMLSpanElement | null = null;
   private lodBadgeEl: HTMLSpanElement | null = null;
+  private liveFilterBtn: HTMLButtonElement | null = null;
+  private quickRowEl: HTMLElement | null = null;
 
   private weatherFxBtn: HTMLButtonElement | null = null;
   private multiCamBtn: HTMLButtonElement | null = null;
@@ -199,7 +210,24 @@ export class Hud {
     this.lodBadgeEl = lodBadge;
 
     brandPill.append(dot, code, sep, title, clockSep, clockEl, lodBadge);
-    slotTopLeft.append(brandPill);
+
+    const liveFilterBtn = document.createElement('button');
+    liveFilterBtn.type = 'button';
+    liveFilterBtn.className = 'hud-pill hud-control-btn hud-live-filter-btn';
+    liveFilterBtn.setAttribute('aria-pressed', 'false');
+    liveFilterBtn.title = `Highlight only cities with real-time 24/7 live video streams (${LIVE_247_CITY_IDS.size} cities)`;
+    liveFilterBtn.innerHTML = `<span class="hud-live-filter__dot" aria-hidden="true"></span><span>Live 24/7 Only</span><span class="hud-live-filter__count">${LIVE_247_CITY_IDS.size}</span>`;
+    liveFilterBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.live247Only = !this.live247Only;
+      this.syncLiveFilterButton();
+      this.renderQuickCityChips();
+      this.updateSearchResults(this.searchInputEl?.value ?? '');
+      this.options.onToggleLive247Only(this.live247Only);
+    });
+    this.liveFilterBtn = liveFilterBtn;
+
+    slotTopLeft.append(brandPill, liveFilterBtn);
 
     // -------------------------------------------------------------------------
     // SLOT 2: TOP-RIGHT (Random Teleport, Multi-Cam Wall, Weather FX, Share, Back)
@@ -470,43 +498,8 @@ export class Hud {
     const quickRow = document.createElement('nav');
     quickRow.className = 'hud-quick-row';
     quickRow.setAttribute('aria-label', 'Featured Romanian cities');
-
-    const featured = this.options.cities.filter((c) => c.featured).slice(0, 6);
-    for (const city of featured) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'hud-city-chip';
-      if (city.has3DCity) btn.classList.add('has-3d');
-      btn.dataset.cityId = city.id;
-      btn.title = city.has3DCity
-        ? `${city.name} · Enter 3D City`
-        : `${city.name} · ${city.region} (${city.elevationM} m)`;
-
-      const nameSpan = document.createElement('span');
-      nameSpan.textContent = city.shortName === 'Cluj-Napoca' ? 'Cluj' : city.shortName;
-      btn.append(nameSpan);
-
-      if (city.has3DCity) {
-        const badge3d = document.createElement('span');
-        badge3d.className = 'hud-badge-3d';
-        badge3d.textContent = '3D';
-        btn.append(badge3d);
-      }
-
-      btn.addEventListener('click', () => {
-        this.closeSearchDropdown();
-        this.options.onSelectCity(city.id);
-      });
-      btn.addEventListener('pointerenter', () => {
-        this.options.onHoverCity(city.id);
-      });
-      btn.addEventListener('pointerleave', () => {
-        this.options.onHoverCity(null);
-      });
-
-      this.quickCityButtons.set(city.id, btn);
-      quickRow.append(btn);
-    }
+    this.quickRowEl = quickRow;
+    this.renderQuickCityChips();
 
     searchPill.append(searchWrap, divider, quickRow);
     countryDock.append(dropdown, searchPill);
@@ -682,6 +675,74 @@ export class Hud {
       this.shareResetTimeoutId = window.setTimeout(() => {
         labelEl.textContent = 'Share';
       }, 1800);
+    }
+  }
+
+  private syncLiveFilterButton(): void {
+    if (!this.liveFilterBtn) return;
+    this.liveFilterBtn.classList.toggle('is-active', this.live247Only);
+    this.liveFilterBtn.setAttribute('aria-pressed', this.live247Only ? 'true' : 'false');
+    if (this.searchInputEl) {
+      this.searchInputEl.placeholder = this.live247Only
+        ? `Search ${LIVE_247_CITY_IDS.size} live 24/7 cities...`
+        : `Search ${this.options.cities.length} cities...`;
+    }
+  }
+
+  private renderQuickCityChips(): void {
+    const quickRow = this.quickRowEl;
+    if (!quickRow) return;
+    quickRow.innerHTML = '';
+    this.quickCityButtons.clear();
+
+    const pool = this.live247Only
+      ? this.options.cities.filter((c) => hasVerifiedLive247Stream(c.id))
+      : this.options.cities.filter((c) => c.featured);
+
+    const chips = pool.slice(0, 6);
+    for (const city of chips) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hud-city-chip';
+      if (city.has3DCity && !this.live247Only) btn.classList.add('has-3d');
+      btn.dataset.cityId = city.id;
+      const isLive247 = hasVerifiedLive247Stream(city.id);
+      btn.title =
+        city.has3DCity && !this.live247Only
+          ? `${city.name} · Enter 3D City`
+          : `${city.name} · ${city.region}${isLive247 ? ' · ● Live 24/7 Video' : ''}`;
+
+      if (this.live247Only && isLive247) {
+        const liveDot = document.createElement('span');
+        liveDot.className = 'hud-chip-live-dot';
+        liveDot.setAttribute('aria-hidden', 'true');
+        btn.append(liveDot);
+      }
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = city.shortName === 'Cluj-Napoca' ? 'Cluj' : city.shortName;
+      btn.append(nameSpan);
+
+      if (city.has3DCity && !this.live247Only) {
+        const badge3d = document.createElement('span');
+        badge3d.className = 'hud-badge-3d';
+        badge3d.textContent = '3D';
+        btn.append(badge3d);
+      }
+
+      btn.addEventListener('click', () => {
+        this.closeSearchDropdown();
+        this.options.onSelectCity(city.id);
+      });
+      btn.addEventListener('pointerenter', () => {
+        this.options.onHoverCity(city.id);
+      });
+      btn.addEventListener('pointerleave', () => {
+        this.options.onHoverCity(null);
+      });
+
+      this.quickCityButtons.set(city.id, btn);
+      quickRow.append(btn);
     }
   }
 
@@ -882,12 +943,16 @@ export class Hud {
       this.searchClearBtn.classList.toggle('is-visible', rawQuery.length > 0);
     }
 
+    const baseList = this.live247Only
+      ? this.options.cities.filter((c) => hasVerifiedLive247Stream(c.id))
+      : [...this.options.cities];
+
     const matches = q
-      ? this.options.cities.filter((c) => {
+      ? baseList.filter((c) => {
           const hay = normalizeSearchText(`${c.name} ${c.region}`);
           return hay.includes(q);
         })
-      : [...this.options.cities];
+      : baseList;
 
     this.filteredCities = matches;
     this.searchDropdownEl.innerHTML = '';
@@ -921,6 +986,12 @@ export class Hud {
         b3d.className = 'hud-badge-3d';
         b3d.textContent = '3D';
         left.append(b3d);
+      }
+      if (hasVerifiedLive247Stream(city.id)) {
+        const bLive = document.createElement('span');
+        bLive.className = 'hud-badge-live';
+        bLive.textContent = '● 24/7';
+        left.append(bLive);
       }
 
       const w = this.weatherMap.get(city.id);
@@ -990,6 +1061,9 @@ export class Hud {
     if (this.weatherFxBtn) {
       this.weatherFxBtn.classList.toggle('is-hidden', isCity);
     }
+    if (this.liveFilterBtn) {
+      this.liveFilterBtn.classList.toggle('is-hidden', isCity);
+    }
     if (this.countryDockEl) {
       this.countryDockEl.classList.toggle('is-hidden', isCity);
     }
@@ -1032,6 +1106,7 @@ export class Hud {
 
     this.cityPanel?.show({
       id: city.id,
+      kind: 'city',
       title: city.name,
       subtitle: city.region,
       elevationM: city.elevationM,
@@ -1039,6 +1114,8 @@ export class Hud {
       lon: city.coords.lon,
       searchRadiusKm: 25,
       weather,
+      liveStreams: getVerifiedLiveStreamsForCity(city.id),
+      enter3DCityAction: city.has3DCity ? () => this.options.onEnterBucuresti3D() : undefined,
       camera: getCameraSourceForCity(city.id, city.name),
     });
     this.syncActionButton();
@@ -1061,14 +1138,17 @@ export class Hud {
 
     this.cityPanel?.show({
       id: sector.id,
+      kind: 'sector',
       title: `București · ${sector.name}`,
       subtitle: 'Municipiul București',
       elevationM: 85,
       lat: sector.coords.lat,
       lon: sector.coords.lon,
-      searchRadiusKm: 8,
+      searchRadiusKm: 1.2,
       tagline: sector.tagline,
       weather,
+      liveStreams: getVerifiedLiveStreamsForBucurestiSector(sector.id),
+      jumpToBucurestiLiveAction: () => this.options.onSelectZone('calea-victoriei'),
       camera: getCameraSourceForBucurestiZone(sector.name, 'București'),
     });
     this.syncActionButton();
@@ -1096,15 +1176,47 @@ export class Hud {
 
     this.cityPanel?.show({
       id: zone.id,
+      kind: 'landmark',
       title: zone.name,
       subtitle: `București · ${zone.sector}`,
       elevationM: 85,
       lat: zone.coords.lat,
       lon: zone.coords.lon,
-      searchRadiusKm: 8,
+      searchRadiusKm: 1.2,
       tagline: zone.tagline,
       weather,
+      liveStreams: getVerifiedLiveStreamsForBucurestiZone(zone.id),
+      jumpToBucurestiLiveAction:
+        zone.id !== 'calea-victoriei'
+          ? () => this.options.onSelectZone('calea-victoriei')
+          : undefined,
       camera: getCameraSourceForBucurestiZone(zone.name, zone.sector),
+    });
+    this.syncActionButton();
+  }
+
+  public setSelectedWindyGpsCam(cam: WindyWebcam | null, weather: CityWeather | undefined): void {
+    if (!cam || this.mode !== 'city') {
+      if (this.citySubView === 'overview') {
+        this.cityPanel?.close();
+      }
+      this.syncActionButton();
+      return;
+    }
+
+    this.cityPanel?.show({
+      id: `windy-${cam.id}`,
+      kind: 'windy-gps',
+      title: cam.title,
+      subtitle: cam.city ? `${cam.city} · Exact GPS Webcam` : 'București · Exact GPS Webcam',
+      elevationM: 85,
+      lat: cam.lat ?? 44.4355,
+      lon: cam.lon ?? 26.1025,
+      searchRadiusKm: 1.2,
+      weather,
+      liveStreams: [],
+      pinnedWindyCam: cam,
+      camera: getCameraSourceForBucurestiZone(cam.title, 'București'),
     });
     this.syncActionButton();
   }

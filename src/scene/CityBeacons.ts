@@ -3,6 +3,7 @@ import type { RomanianCity } from '../data/types';
 import { latLonToScene } from '../data/projection';
 import type { MapLayer } from './MapLayer';
 import { computeCityNightGlow, type SolarState } from './SolarLight';
+import { hasVerifiedLive247Stream } from '../data/cameras';
 
 export interface CityBeaconRecord {
   index: number;
@@ -32,6 +33,7 @@ export class CityBeacons implements MapLayer {
 
   private readonly cityNightGlow: Float32Array;
   private centerDayFactor = 0;
+  private live247Only = false;
   private hoveredIndex = -1;
   private selectedIndex = -1;
   private readonly dummy = new THREE.Object3D();
@@ -229,6 +231,10 @@ export class CityBeacons implements MapLayer {
     this.group.visible = visible;
   }
 
+  public setLive247Only(enabled: boolean): void {
+    this.live247Only = enabled;
+  }
+
   public update(_dt: number, elapsedSec: number): void {
     this.ringUniforms.uTime.value = elapsedSec;
     this.pillarUniforms.uTime.value = elapsedSec;
@@ -241,21 +247,33 @@ export class CityBeacons implements MapLayer {
       const isHovered = i === this.hoveredIndex;
       const isSelected = i === this.selectedIndex;
       const nightGlow = this.cityNightGlow[i];
+      const hasLive247 = hasVerifiedLive247Stream(city.id);
+      const isDimmedByFilter = this.live247Only && !hasLive247;
 
-      const heroBoost = city.has3DCity ? 1.38 : city.featured ? 1.08 : 0.88;
+      const heroBoost = this.live247Only
+        ? hasLive247
+          ? 1.22
+          : 0.42
+        : city.has3DCity
+          ? 1.38
+          : city.featured
+            ? 1.08
+            : 0.88;
       const solarScale = 0.86 + 0.18 * nightGlow;
       const emphasis = (isSelected ? 1.46 : isHovered ? 1.34 : 1.0) * heroBoost * solarScale;
 
-      const bob = Math.sin(elapsedSec * 1.9 + i * 0.85) * 0.008;
+      const bob = isDimmedByFilter ? 0 : Math.sin(elapsedSec * 1.9 + i * 0.85) * 0.008;
 
       // Core orb: crisp matte terracotta pin in Daylight Ceramic -> warm lantern-amber HDR glow at Midnight
-      this.dummy.position.set(position.x, position.y + 0.056 + bob, position.z);
+      this.dummy.position.set(position.x, position.y + (isDimmedByFilter ? 0.032 : 0.056) + bob, position.z);
       this.dummy.rotation.set(0, 0, 0);
       this.dummy.scale.setScalar(emphasis);
       this.dummy.updateMatrix();
       this.coreMesh.setMatrixAt(i, this.dummy.matrix);
 
-      if (isSelected) {
+      if (isDimmedByFilter) {
+        this.tmpColor.setHex(this.centerDayFactor > 0.5 ? 0xaba294 : 0x3b404d);
+      } else if (isSelected) {
         if (nightGlow < 0.35) {
           this.tmpColor.setHex(0xb84828);
         } else {
@@ -269,7 +287,7 @@ export class CityBeacons implements MapLayer {
         }
       } else {
         // Per-city smooth editorial color: Terracotta (day) -> Champagne (dusk) -> Lantern Amber (night)
-        const baseDay = city.has3DCity ? PIN_DAY_HERO : PIN_DAY_TERRACOTTA;
+        const baseDay = city.has3DCity || (this.live247Only && hasLive247) ? PIN_DAY_HERO : PIN_DAY_TERRACOTTA;
         const duskMix = Math.min(1, nightGlow * 2.0);
         const nightMix = Math.max(0, (nightGlow - 0.45) / 0.55);
         this.tmpColor
@@ -282,13 +300,13 @@ export class CityBeacons implements MapLayer {
       }
       this.coreMesh.setColorAt(i, this.tmpColor);
 
-      // Vertical stem rises gently as dusk falls over THIS city
-      const pillarGain = isSelected || isHovered ? 1.0 : 0.28 + 0.72 * nightGlow;
+      // Vertical stem rises gently as dusk falls over THIS city (hidden when filtered out)
+      const pillarGain = isDimmedByFilter ? 0 : isSelected || isHovered ? 1.0 : 0.28 + 0.72 * nightGlow;
       this.dummy.position.set(position.x, position.y + 0.01, position.z);
       this.dummy.scale.set(
-        (isSelected || isHovered ? 1.25 : 1.0) * (city.has3DCity ? 1.24 : 1.0),
+        isDimmedByFilter ? 0 : (isSelected || isHovered ? 1.25 : 1.0) * (city.has3DCity ? 1.24 : 1.0),
         (isSelected ? 1.48 : isHovered ? 1.3 : 1.0) * heroBoost * pillarGain,
-        (isSelected || isHovered ? 1.25 : 1.0) * (city.has3DCity ? 1.24 : 1.0),
+        isDimmedByFilter ? 0 : (isSelected || isHovered ? 1.25 : 1.0) * (city.has3DCity ? 1.24 : 1.0),
       );
       this.dummy.updateMatrix();
       this.pillarMesh.setMatrixAt(i, this.dummy.matrix);
@@ -302,9 +320,10 @@ export class CityBeacons implements MapLayer {
       this.pillarMesh.setColorAt(i, this.tmpColor);
 
       // Pulsing ground ring: crisp terracotta halo in daylight -> cozy amber lantern ring at night
-      const ringScale =
-        (isSelected ? 1.42 : isHovered ? 1.26 : 0.64 + 0.38 * nightGlow) *
-        (city.has3DCity ? 1.38 : 0.94);
+      const ringScale = isDimmedByFilter
+        ? 0
+        : (isSelected ? 1.42 : isHovered ? 1.26 : 0.64 + 0.38 * nightGlow) *
+          (city.has3DCity || (this.live247Only && hasLive247) ? 1.32 : 0.94);
       this.dummy.position.set(position.x, position.y + 0.015, position.z);
       this.dummy.scale.setScalar(ringScale);
       this.dummy.updateMatrix();
@@ -318,9 +337,9 @@ export class CityBeacons implements MapLayer {
       }
       this.ringMesh.setColorAt(i, this.tmpColor);
 
-      // Hit sphere remains full size day and night for effortless picking
+      // Hit sphere remains full size for active cities (and 0 for dimmed cities when Live 24/7 Only is active)
       this.dummy.position.set(position.x, position.y + 0.12, position.z);
-      this.dummy.scale.setScalar(city.has3DCity ? 1.35 : 1.0);
+      this.dummy.scale.setScalar(isDimmedByFilter ? 0 : city.has3DCity ? 1.35 : 1.0);
       this.dummy.updateMatrix();
       this.hitMesh.setMatrixAt(i, this.dummy.matrix);
     }

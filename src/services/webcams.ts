@@ -2,8 +2,11 @@ export interface WindyWebcam {
   id: string;
   title: string;
   city: string;
+  lat: number | null;
+  lon: number | null;
   distanceKm: number;
   previewUrl: string;
+  livePlayerUrl: string;
   dayPlayerUrl: string;
   monthPlayerUrl: string;
   webcamUrl: string;
@@ -20,8 +23,8 @@ const clientCache = new Map<string, { expiresAt: number; data: WindyWebcamsRespo
 
 /**
  * Fetches active nearby Windy Webcams via our server-side `/api/webcams` proxy.
- * Never exposes API keys to the client; degrades cleanly to `{ configured: false, cams: [] }`
- * with zero uncaught errors if offline or unconfigured.
+ * Strictly honors `radiusKm` (e.g. `1.2` km for in-city landmarks so distant cams
+ * are NEVER shown under an unrelated landmark's name).
  */
 export async function fetchNearbyWindyWebcams(
   lat: number,
@@ -29,7 +32,8 @@ export async function fetchNearbyWindyWebcams(
   radiusKm = 25,
   signal?: AbortSignal,
 ): Promise<WindyWebcamsResponse> {
-  const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)},${Math.round(radiusKm)}`;
+  const normalizedRadius = Math.max(0.2, Math.min(250, radiusKm));
+  const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)},${normalizedRadius.toFixed(2)}`;
   const now = Date.now();
   const cached = clientCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -39,7 +43,7 @@ export async function fetchNearbyWindyWebcams(
   const url =
     `/api/webcams?lat=${encodeURIComponent(lat.toFixed(4))}` +
     `&lon=${encodeURIComponent(lon.toFixed(4))}` +
-    `&radius=${encodeURIComponent(String(Math.round(radiusKm)))}`;
+    `&radius=${encodeURIComponent(normalizedRadius.toFixed(2))}`;
 
   try {
     const res = await fetch(url, {
@@ -57,7 +61,9 @@ export async function fetchNearbyWindyWebcams(
 
     const data: WindyWebcamsResponse = {
       configured: Boolean(raw.configured),
-      cams: Array.isArray(raw.cams) ? raw.cams : [],
+      cams: Array.isArray(raw.cams)
+        ? raw.cams.filter((c) => typeof c.distanceKm === 'number' && c.distanceKm <= normalizedRadius)
+        : [],
       fetchedAtMs: Date.now(),
     };
 

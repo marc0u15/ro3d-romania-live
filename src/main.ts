@@ -48,6 +48,9 @@ const stage = new Stage(webglMount, {
   onSelectZoneChange: (zone, weather) => {
     hud?.setSelectedZone(zone, weather);
   },
+  onSelectWindyGpsCam: (cam, weather) => {
+    hud?.setSelectedWindyGpsCam(cam, weather);
+  },
   onCityLodFrame: (lod) => {
     hud?.updateCityLod(lod);
   },
@@ -106,6 +109,12 @@ hud = new Hud(hudRoot, {
     settings = { ...settings, weatherFxEnabled: enabled };
     saveSettings(settings);
     stage.setWeatherFxEnabled(enabled);
+  },
+  onToggleLive247Only: (enabled) => {
+    stage.setLive247Only(enabled);
+  },
+  onEnterBucuresti3D: () => {
+    stage.enterBucuresti3D();
   },
   onToggleMute: () => {
     const nextMuted = !settings.muted;

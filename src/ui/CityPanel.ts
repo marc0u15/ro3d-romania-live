@@ -12,16 +12,28 @@ import {
   type WindyWebcam,
 } from '../services/webcams';
 
+export type CityPanelKind = 'city' | 'landmark' | 'sector' | 'windy-gps';
+
 export interface CityPanelData {
   id: string;
+  kind: CityPanelKind;
   title: string;
   subtitle: string;
   elevationM?: number;
   lat: number;
   lon: number;
-  searchRadiusKm?: number;
+  /** Strict search radius in km (25 km for cities, 1.2 km MAX for in-city landmarks) */
+  searchRadiusKm: number;
   tagline?: string;
   weather?: CityWeather;
+  /** Verified 24/7 YouTube live video streams that genuinely film this exact location */
+  liveStreams: readonly VerifiedYouTubeCam[];
+  /** Optional pre-loaded single Windy GPS cam (when user clicks a real-GPS camera pin inside 3D București) */
+  pinnedWindyCam?: WindyWebcam;
+  /** Optional action to enter 3D București when opened in Live-24/7-only Country view */
+  enter3DCityAction?: () => void;
+  /** Optional shortcut inside București landmark cards to jump to a verified nearby București live cam */
+  jumpToBucurestiLiveAction?: () => void;
   camera: CityCamSource;
 }
 
@@ -31,17 +43,19 @@ export interface CityPanelCallbacks {
   onSelectTap?: () => void;
 }
 
-type WindyTabMode = 'snapshot' | 'day' | 'month';
+type WindyTabMode = 'live' | 'snapshot' | 'day' | 'month';
+type ActiveSourceMode = 'youtube-live' | 'windy';
 
 /**
- * Right-slot glassmorphic slide-in City / Zone Live Panel.
- * - Queries `/api/webcams` (Windy Webcams API v3 proxy) for active nearby webcams.
- * - When Windy returns active cams: renders camera selector + 3 clean tabs ABOVE the 16:9 frame
- *   (`Live Snapshot`, `24h Time-Lapse` click-to-load, `30d Time-Lapse` click-to-load) with
- *   `Webcams by Windy.com` attribution below the frame.
- * - When Windy is unconfigured or has 0 nearby active cams: seamlessly falls back to verified
- *   YouTube Live embed (muted autoplay) or official public cam link card.
- * - Strictly follows YouTube & Windy embed rules: ZERO HUD overlays on top of active iframes.
+ * Right-slot glassmorphic slide-in City / Landmark Live Panel.
+ *
+ * Strict Honesty Rules:
+ *  - `● LIVE 24/7` badge ONLY for real continuous video streams (verified YouTube Live or Windy `player.live`).
+ *  - Windy snapshot / timelapse cameras are ALWAYS labeled `PHOTO · WINDY` or `⏱ 24h TIME-LAPSE` / `⏱ 30d TIME-LAPSE`.
+ *  - Inside 3D București landmarks, Windy search is strictly capped at `1.2 km`; if no real cam exists
+ *    within 1.2 km, renders a sleek editorial Landmark & Live Weather Card — NEVER showing a distant cam.
+ *  - Header title & badge strictly match the currently active source (zero cross-source leakage).
+ *  - ZERO HUD overlays on top of any active iframe.
  */
 export class CityPanel {
   private readonly mount: HTMLElement;
@@ -55,10 +69,13 @@ export class CityPanel {
   private snapshotRefreshTimerId: number | null = null;
   private requestSeq = 0;
 
+  private activeSourceMode: ActiveSourceMode = 'youtube-live';
+  private selectedLiveIdx = 0;
+
   private windyCams: WindyWebcam[] = [];
   private windyFetchedAtMs = 0;
-  private selectedCamIdx = 0;
-  private activeTab: WindyTabMode = 'snapshot';
+  private selectedWindyIdx = 0;
+  private activeWindyTab: WindyTabMode = 'snapshot';
 
   constructor(mount: HTMLElement, callbacks: CityPanelCallbacks) {
     this.mount = mount;
@@ -77,12 +94,32 @@ export class CityPanel {
     this.cancelPendingMedia();
     this.currentData = data;
     this.open = true;
+    this.selectedLiveIdx = 0;
+    this.selectedWindyIdx = 0;
+
+    if (data.pinnedWindyCam) {
+      this.windyCams = [data.pinnedWindyCam];
+      this.windyFetchedAtMs = Date.now();
+      this.activeSourceMode = 'windy';
+      this.activeWindyTab = data.pinnedWindyCam.livePlayerUrl ? 'live' : 'snapshot';
+      this.renderShell(data);
+      this.renderMediaView();
+      return;
+    }
+
     this.windyCams = [];
-    this.selectedCamIdx = 0;
-    this.activeTab = 'snapshot';
+    this.activeSourceMode = data.liveStreams.length > 0 ? 'youtube-live' : 'windy';
+    this.activeWindyTab = 'snapshot';
 
     this.renderShell(data);
-    void this.loadWindyOrFallback(data);
+
+    if (data.liveStreams.length > 0) {
+      // Render verified 24/7 live video immediately (zero wait!), then enrich quietly with nearby Windy cams
+      this.renderMediaView();
+      void this.fetchWindyBackground(data);
+    } else {
+      void this.loadWindyOrLandmarkFallback(data);
+    }
   }
 
   public updateWeather(weather: CityWeather | undefined): void {
@@ -100,7 +137,6 @@ export class CityPanel {
     this.currentData = null;
     this.windyCams = [];
     this.mount.classList.remove('is-open');
-    // Unmount iframe cleanly so background media playback stops immediately
     this.mount.innerHTML = '';
     this.cardEl = null;
     this.mediaSectionEl = null;
@@ -181,16 +217,33 @@ export class CityPanel {
     actions.append(shareBtn, closeBtn);
     header.append(titleGroup, actions);
 
-    // 2. Live Media Section (populated asynchronously with Windy API v3 or fallback)
+    // Optional CTA to enter 3D București when opened from Country view
+    if (data.enter3DCityAction) {
+      const enterBtn = document.createElement('button');
+      enterBtn.type = 'button';
+      enterBtn.className = 'city-panel__enter3d-btn';
+      enterBtn.textContent = 'Explore 3D București & Sector 6 →';
+      enterBtn.addEventListener('click', () => {
+        this.callbacks.onSelectTap?.();
+        data.enter3DCityAction?.();
+      });
+      card.append(header, enterBtn);
+    } else {
+      card.append(header);
+    }
+
+    // 2. Media Section
     const mediaSection = document.createElement('div');
     mediaSection.className = 'city-panel__media';
-    mediaSection.innerHTML = `
-      <div class="city-panel__media-head">
-        <span class="city-panel__live-tag"><span class="city-panel__live-dot"></span>SYNCING CAM</span>
-        <span class="city-panel__media-title">Checking nearby live webcams…</span>
-      </div>
-      <div class="city-panel__media-skeleton" aria-hidden="true"></div>
-    `;
+    if (data.liveStreams.length === 0 && !data.pinnedWindyCam) {
+      mediaSection.innerHTML = `
+        <div class="city-panel__media-head">
+          <span class="city-panel__honest-tag">CHECKING CAMS</span>
+          <span class="city-panel__media-title">Searching within ${data.searchRadiusKm} km…</span>
+        </div>
+        <div class="city-panel__media-skeleton" aria-hidden="true"></div>
+      `;
+    }
     this.mediaSectionEl = mediaSection;
 
     // 3. Live Open-Meteo Telemetry Grid
@@ -211,66 +264,233 @@ export class CityPanel {
 
     telemetrySection.append(teleHead, teleGrid);
 
-    card.append(header, mediaSection, telemetrySection);
+    card.append(mediaSection, telemetrySection);
     this.mount.append(card);
     this.mount.classList.add('is-open');
     this.cardEl = card;
   }
 
-  private async loadWindyOrFallback(data: CityPanelData): Promise<void> {
+  private async fetchWindyBackground(data: CityPanelData): Promise<void> {
     const seq = ++this.requestSeq;
     const controller = new AbortController();
     this.fetchController = controller;
 
-    const radius = data.searchRadiusKm ?? 25;
-    const result = await fetchNearbyWindyWebcams(data.lat, data.lon, radius, controller.signal);
+    const result = await fetchNearbyWindyWebcams(
+      data.lat,
+      data.lon,
+      data.searchRadiusKm,
+      controller.signal,
+    );
+    if (!this.open || seq !== this.requestSeq) return;
+    if (result.cams.length > 0) {
+      this.windyCams = result.cams;
+      this.windyFetchedAtMs = result.fetchedAtMs;
+      // Add optional Windy timelapse switcher without interrupting the playing 24/7 YouTube iframe!
+      this.appendSourceSwitcherIfMissing();
+    }
+  }
 
+  private async loadWindyOrLandmarkFallback(data: CityPanelData): Promise<void> {
+    const seq = ++this.requestSeq;
+    const controller = new AbortController();
+    this.fetchController = controller;
+
+    const result = await fetchNearbyWindyWebcams(
+      data.lat,
+      data.lon,
+      data.searchRadiusKm,
+      controller.signal,
+    );
     if (!this.open || seq !== this.requestSeq || !this.mediaSectionEl) return;
 
     if (result.cams.length > 0) {
       this.windyCams = result.cams;
       this.windyFetchedAtMs = result.fetchedAtMs;
-      this.selectedCamIdx = 0;
-      this.activeTab = 'snapshot';
-      this.renderWindyMedia();
+      this.selectedWindyIdx = 0;
+      this.activeSourceMode = 'windy';
+      this.activeWindyTab = result.cams[0].livePlayerUrl ? 'live' : 'snapshot';
+      this.renderMediaView();
       return;
     }
 
-    // Seamless fallback to verified YouTube Live embed or official public cam card
-    this.renderFallbackMedia(data);
+    this.renderHonestNoCamCard(data);
   }
 
-  private renderWindyMedia(): void {
+  /** Appends a discreet source toggle (● 24/7 Live Video | ⏱ Windy Time-Lapse) without resetting active iframe */
+  private appendSourceSwitcherIfMissing(): void {
     const container = this.mediaSectionEl;
-    if (!container || this.windyCams.length === 0) return;
+    if (!container || !this.currentData) return;
+    if (this.currentData.liveStreams.length === 0 || this.windyCams.length === 0) return;
+    if (container.querySelector('.city-panel__source-switch')) return;
+
+    const switcher = this.buildSourceSwitcher();
+    container.prepend(switcher);
+  }
+
+  private buildSourceSwitcher(): HTMLDivElement {
+    const switcher = document.createElement('div');
+    switcher.className = 'city-panel__source-switch';
+    switcher.setAttribute('role', 'tablist');
+    switcher.setAttribute('aria-label', 'Camera feed type');
+
+    const liveBtn = document.createElement('button');
+    liveBtn.type = 'button';
+    liveBtn.className = 'city-panel__media-tab';
+    if (this.activeSourceMode === 'youtube-live') liveBtn.classList.add('is-active');
+    liveBtn.textContent = '● Live 24/7 Video';
+    liveBtn.addEventListener('click', () => {
+      if (this.activeSourceMode === 'youtube-live') return;
+      this.callbacks.onSelectTap?.();
+      this.activeSourceMode = 'youtube-live';
+      this.renderMediaView();
+    });
+
+    const windyBtn = document.createElement('button');
+    windyBtn.type = 'button';
+    windyBtn.className = 'city-panel__media-tab';
+    if (this.activeSourceMode === 'windy') windyBtn.classList.add('is-active');
+    windyBtn.textContent = `⏱ Windy Time-Lapse (${this.windyCams.length})`;
+    windyBtn.addEventListener('click', () => {
+      if (this.activeSourceMode === 'windy') return;
+      this.callbacks.onSelectTap?.();
+      this.activeSourceMode = 'windy';
+      const cam = this.windyCams[this.selectedWindyIdx] ?? this.windyCams[0];
+      this.activeWindyTab = cam?.livePlayerUrl ? 'live' : 'snapshot';
+      this.renderMediaView();
+    });
+
+    switcher.append(liveBtn, windyBtn);
+    return switcher;
+  }
+
+  private renderMediaView(): void {
+    const container = this.mediaSectionEl;
+    const data = this.currentData;
+    if (!container || !data) return;
     this.clearSnapshotRefresh();
     container.innerHTML = '';
 
-    const cam = this.windyCams[this.selectedCamIdx] ?? this.windyCams[0];
+    if (data.liveStreams.length > 0 && this.windyCams.length > 0) {
+      container.append(this.buildSourceSwitcher());
+    }
 
-    // Optional camera selector strip when multiple nearby Windy cams exist
+    if (this.activeSourceMode === 'youtube-live' && data.liveStreams.length > 0) {
+      this.renderYouTubeLiveContent(container, data.liveStreams);
+    } else if (this.windyCams.length > 0) {
+      this.renderWindyContent(container);
+    } else {
+      this.renderHonestNoCamCard(data);
+    }
+  }
+
+  private renderYouTubeLiveContent(
+    container: HTMLDivElement,
+    streams: readonly VerifiedYouTubeCam[],
+  ): void {
+    const yt = streams[this.selectedLiveIdx] ?? streams[0];
+
+    // Multi-angle selector strip when a city has 2+ verified 24/7 live streams
+    if (streams.length > 1) {
+      const camStrip = document.createElement('div');
+      camStrip.className = 'city-panel__cam-strip';
+      camStrip.setAttribute('role', 'tablist');
+      camStrip.setAttribute('aria-label', 'Live 24/7 camera angles');
+
+      streams.forEach((item, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'city-panel__cam-chip';
+        if (idx === this.selectedLiveIdx) btn.classList.add('is-active');
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', idx === this.selectedLiveIdx ? 'true' : 'false');
+        btn.title = `${item.title} (${item.locationLabel})`;
+        btn.textContent = item.shortLabel;
+        btn.addEventListener('click', () => {
+          if (idx === this.selectedLiveIdx) return;
+          this.callbacks.onSelectTap?.();
+          this.selectedLiveIdx = idx;
+          this.renderMediaView();
+        });
+        camStrip.append(btn);
+      });
+      container.append(camStrip);
+    }
+
+    // Honest header strictly ABOVE the 16:9 frame — matches this exact YouTube stream!
+    const mediaHead = document.createElement('div');
+    mediaHead.className = 'city-panel__media-head';
+
+    const liveTag = document.createElement('span');
+    liveTag.className = 'city-panel__live-tag';
+    liveTag.innerHTML = '<span class="city-panel__live-dot"></span>LIVE 24/7';
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'city-panel__media-title';
+    titleSpan.textContent = yt.title;
+    titleSpan.title = `${yt.title} · ${yt.locationLabel}`;
+
+    mediaHead.append(liveTag, titleSpan);
+
+    // Unobstructed 16:9 iframe container (zero overlays!)
+    const frameWrap = document.createElement('div');
+    frameWrap.className = 'city-panel__iframe-wrap';
+
+    const iframe = document.createElement('iframe');
+    iframe.className = 'city-panel__iframe';
+    iframe.src = getYouTubeEmbedUrl(yt.videoId, true, true);
+    iframe.title = yt.title;
+    iframe.allow =
+      'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+    iframe.allowFullscreen = true;
+    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+    frameWrap.append(iframe);
+
+    // Attribution strictly BELOW the 16:9 frame
+    const mediaFoot = document.createElement('div');
+    mediaFoot.className = 'city-panel__media-foot';
+
+    const provSpan = document.createElement('span');
+    provSpan.className = 'city-panel__provider';
+    provSpan.textContent = `${yt.provider} · ${yt.locationLabel}`;
+
+    const ytLink = document.createElement('a');
+    ytLink.className = 'city-panel__ext-link';
+    ytLink.href = `https://www.youtube.com/watch?v=${yt.videoId}`;
+    ytLink.target = '_blank';
+    ytLink.rel = 'noopener noreferrer';
+    ytLink.textContent = 'YouTube ↗';
+
+    mediaFoot.append(provSpan, ytLink);
+    container.append(mediaHead, frameWrap, mediaFoot);
+  }
+
+  private renderWindyContent(container: HTMLDivElement): void {
+    const cam = this.windyCams[this.selectedWindyIdx] ?? this.windyCams[0];
+    if (!cam) return;
+
+    // Horizontally scrollable camera selector strip when multiple Windy cams exist within radius
     if (this.windyCams.length > 1) {
       const camStrip = document.createElement('div');
       camStrip.className = 'city-panel__cam-strip';
       camStrip.setAttribute('role', 'tablist');
-      camStrip.setAttribute('aria-label', 'Nearby live webcams');
+      camStrip.setAttribute('aria-label', 'Nearby Windy webcams');
 
       this.windyCams.forEach((item, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'city-panel__cam-chip';
-        if (idx === this.selectedCamIdx) btn.classList.add('is-active');
+        if (idx === this.selectedWindyIdx) btn.classList.add('is-active');
         btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', idx === this.selectedCamIdx ? 'true' : 'false');
+        btn.setAttribute('aria-selected', idx === this.selectedWindyIdx ? 'true' : 'false');
         const dist = `${item.distanceKm.toFixed(1)} km`;
         btn.title = `${item.title}${item.city ? ` · ${item.city}` : ''} (${dist})`;
         btn.innerHTML = `<span>Cam ${idx + 1}</span><span class="city-panel__cam-dist">${dist}</span>`;
         btn.addEventListener('click', () => {
-          if (idx === this.selectedCamIdx) return;
+          if (idx === this.selectedWindyIdx) return;
           this.callbacks.onSelectTap?.();
-          this.selectedCamIdx = idx;
-          this.activeTab = 'snapshot';
-          this.renderWindyMedia();
+          this.selectedWindyIdx = idx;
+          this.activeWindyTab = item.livePlayerUrl ? 'live' : 'snapshot';
+          this.renderMediaView();
         });
         camStrip.append(btn);
       });
@@ -278,85 +498,112 @@ export class CityPanel {
       container.append(camStrip);
     }
 
-    // Camera title header strictly ABOVE tabs & 16:9 frame
+    // Honest header badge strictly matching the active Windy mode (NEVER fake "WINDY LIVE" for snapshots/timelapses!)
     const mediaHead = document.createElement('div');
     mediaHead.className = 'city-panel__media-head';
-    const liveTag = document.createElement('span');
-    liveTag.className = 'city-panel__live-tag';
-    liveTag.innerHTML = '<span class="city-panel__live-dot"></span>WINDY LIVE';
 
+    const badge = document.createElement('span');
+    if (this.activeWindyTab === 'live' && cam.livePlayerUrl) {
+      badge.className = 'city-panel__live-tag';
+      badge.innerHTML = '<span class="city-panel__live-dot"></span>LIVE 24/7';
+    } else if (this.activeWindyTab === 'day') {
+      badge.className = 'city-panel__honest-tag';
+      badge.textContent = '⏱ 24h TIME-LAPSE';
+    } else if (this.activeWindyTab === 'month') {
+      badge.className = 'city-panel__honest-tag';
+      badge.textContent = '⏱ 30d TIME-LAPSE';
+    } else {
+      badge.className = 'city-panel__honest-tag';
+      badge.textContent = 'PHOTO · WINDY';
+    }
+
+    const distSuffix = cam.distanceKm > 0.05 ? ` (${cam.distanceKm.toFixed(1)} km)` : '';
     const titleSpan = document.createElement('span');
     titleSpan.className = 'city-panel__media-title';
-    titleSpan.textContent = cam.title;
-    titleSpan.title = cam.title;
+    titleSpan.textContent = `${cam.title}${distSuffix}`;
+    titleSpan.title = `${cam.title}${cam.city ? ` · ${cam.city}` : ''}${distSuffix}`;
 
-    mediaHead.append(liveTag, titleSpan);
+    mediaHead.append(badge, titleSpan);
     container.append(mediaHead);
 
-    // 3 Clean Tabs strictly ABOVE the 16:9 frame
+    // Clean single-row tabs strictly ABOVE the 16:9 frame
     const tabsRow = document.createElement('div');
     tabsRow.className = 'city-panel__media-tabs';
     tabsRow.setAttribute('role', 'tablist');
-    tabsRow.setAttribute('aria-label', 'Webcam view mode');
+    tabsRow.setAttribute('aria-label', 'Windy webcam view mode');
 
-    const tabs: Array<{ id: WindyTabMode; label: string; enabled: boolean }> = [
-      { id: 'snapshot', label: 'Live Snapshot', enabled: Boolean(cam.previewUrl) },
-      { id: 'day', label: '24h Time-Lapse', enabled: Boolean(cam.dayPlayerUrl) },
-      { id: 'month', label: '30d Time-Lapse', enabled: Boolean(cam.monthPlayerUrl) },
-    ];
+    const tabs: Array<{ id: WindyTabMode; label: string; enabled: boolean }> = [];
+    if (cam.livePlayerUrl) {
+      tabs.push({ id: 'live', label: '● Live', enabled: true });
+    }
+    tabs.push(
+      { id: 'snapshot', label: 'Photo', enabled: Boolean(cam.previewUrl) },
+      { id: 'day', label: '24h Lapse', enabled: Boolean(cam.dayPlayerUrl) },
+      { id: 'month', label: '30d Lapse', enabled: Boolean(cam.monthPlayerUrl) },
+    );
+
+    tabsRow.style.gridTemplateColumns = `repeat(${tabs.length}, minmax(0, 1fr))`;
 
     for (const tab of tabs) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'city-panel__media-tab';
-      if (this.activeTab === tab.id) btn.classList.add('is-active');
+      if (this.activeWindyTab === tab.id) btn.classList.add('is-active');
       btn.disabled = !tab.enabled;
       btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', this.activeTab === tab.id ? 'true' : 'false');
+      btn.setAttribute('aria-selected', this.activeWindyTab === tab.id ? 'true' : 'false');
       btn.textContent = tab.label;
       btn.addEventListener('click', () => {
-        if (!tab.enabled || this.activeTab === tab.id) return;
+        if (!tab.enabled || this.activeWindyTab === tab.id) return;
         this.callbacks.onSelectTap?.();
-        this.activeTab = tab.id;
-        this.renderWindyMedia();
+        this.activeWindyTab = tab.id;
+        this.renderMediaView();
       });
       tabsRow.append(btn);
     }
     container.append(tabsRow);
 
-    // Unobstructed 16:9 frame container
+    // Unobstructed 16:9 frame
     const frameWrap = document.createElement('div');
     frameWrap.className = 'city-panel__iframe-wrap';
 
     const timestampEl = document.createElement('span');
     timestampEl.className = 'city-panel__snapshot-ts';
 
-    if (this.activeTab === 'snapshot' && cam.previewUrl) {
+    if (this.activeWindyTab === 'live' && cam.livePlayerUrl) {
+      const iframe = document.createElement('iframe');
+      iframe.className = 'city-panel__iframe';
+      iframe.src = cam.livePlayerUrl;
+      iframe.title = `${cam.title} — Live Stream`;
+      iframe.allow = 'autoplay; fullscreen';
+      iframe.allowFullscreen = true;
+      iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+      frameWrap.append(iframe);
+      timestampEl.textContent = 'Continuous stream';
+    } else if (this.activeWindyTab === 'snapshot' && cam.previewUrl) {
       const img = document.createElement('img');
       img.className = 'city-panel__snapshot-img';
       img.src = cam.previewUrl;
-      img.alt = `${cam.title} live snapshot`;
+      img.alt = `${cam.title} photo snapshot`;
       img.loading = 'eager';
       img.referrerPolicy = 'no-referrer';
       frameWrap.append(img);
 
-      timestampEl.textContent = `Snapshot · ${formatSnapshotTimestamp(this.windyFetchedAtMs)} EET`;
+      timestampEl.textContent = `Photo · ${formatSnapshotTimestamp(this.windyFetchedAtMs)} EET`;
 
-      // Gentle auto-refresh of Windy snapshot every 60 seconds while open
       this.snapshotRefreshTimerId = window.setInterval(() => {
-        if (!this.open || this.activeTab !== 'snapshot' || !this.currentData) {
+        if (!this.open || this.activeSourceMode !== 'windy' || this.activeWindyTab !== 'snapshot') {
           this.clearSnapshotRefresh();
           return;
         }
         const refreshedMs = Date.now();
         const sep = cam.previewUrl.includes('?') ? '&' : '?';
         img.src = `${cam.previewUrl}${sep}_r=${refreshedMs}`;
-        timestampEl.textContent = `Snapshot · ${formatSnapshotTimestamp(refreshedMs)} EET`;
+        timestampEl.textContent = `Photo · ${formatSnapshotTimestamp(refreshedMs)} EET`;
       }, 60_000);
     } else {
-      // 24h or 30d Time-Lapse: click-to-load Windy official player iframe (zero overlay once loaded)
-      const playerUrl = this.activeTab === 'day' ? cam.dayPlayerUrl : cam.monthPlayerUrl;
-      const modeLabel = this.activeTab === 'day' ? '24h Time-Lapse' : '30d Time-Lapse';
+      const playerUrl = this.activeWindyTab === 'day' ? cam.dayPlayerUrl : cam.monthPlayerUrl;
+      const modeLabel = this.activeWindyTab === 'day' ? '24h Time-Lapse' : '30d Time-Lapse';
       timestampEl.textContent = `${modeLabel} · Click to load`;
 
       const posterBtn = document.createElement('button');
@@ -389,7 +636,7 @@ export class CityPanel {
         iframe.allowFullscreen = true;
         iframe.referrerPolicy = 'strict-origin-when-cross-origin';
         frameWrap.append(iframe);
-        timestampEl.textContent = `${modeLabel} · Active`;
+        timestampEl.textContent = `${modeLabel} · Playing`;
       });
 
       frameWrap.append(posterBtn);
@@ -397,7 +644,7 @@ export class CityPanel {
 
     container.append(frameWrap);
 
-    // Attribution & Windy credit strictly BELOW the 16:9 frame
+    // Attribution strictly BELOW the 16:9 frame
     const mediaFoot = document.createElement('div');
     mediaFoot.className = 'city-panel__media-foot';
 
@@ -430,73 +677,73 @@ export class CityPanel {
     container.append(mediaFoot);
   }
 
-  private renderFallbackMedia(data: CityPanelData): void {
+  /**
+   * Honest Editorial Card when NO real camera exists within the strict radius:
+   *  - For 3D București landmarks/sectors (radius 1.2 km): sleek Landmark & Live Weather Card.
+   *  - For country cities: clean official public camera directory card.
+   */
+  private renderHonestNoCamCard(data: CityPanelData): void {
     const mediaSection = this.mediaSectionEl;
     if (!mediaSection) return;
     mediaSection.innerHTML = '';
 
-    if (data.camera.kind === 'youtube') {
-      const yt = data.camera;
+    const card = document.createElement('div');
+    card.className = 'city-panel__fallback-card';
 
-      // Label strictly ABOVE the 16:9 frame (NEVER overlaid on top of iframe!)
-      const mediaHead = document.createElement('div');
-      mediaHead.className = 'city-panel__media-head';
-      mediaHead.innerHTML = `
-        <span class="city-panel__live-tag"><span class="city-panel__live-dot"></span>LIVE STREAM</span>
-        <span class="city-panel__media-title">${yt.title}</span>
-      `;
+    const isLandmark = data.kind === 'landmark' || data.kind === 'sector';
 
-      // Unobstructed 16:9 iframe container (zero overlays!)
-      const frameWrap = document.createElement('div');
-      frameWrap.className = 'city-panel__iframe-wrap';
+    const tag = document.createElement('div');
+    tag.className = 'city-panel__fallback-tag';
+    tag.textContent = isLandmark
+      ? '3D LANDMARK · LIVE TELEMETRY'
+      : 'LIVE TELEMETRY · PUBLIC CAM DIRECTORY';
 
-      const iframe = document.createElement('iframe');
-      iframe.className = 'city-panel__iframe';
-      // Single-city drawer plays live immediately (muted) while keeping iframe 100% unobstructed
-      iframe.src = getYouTubeEmbedUrl(yt.videoId, true, true);
-      iframe.title = yt.title;
-      iframe.allow =
-        'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
-      iframe.allowFullscreen = true;
-      iframe.referrerPolicy = 'strict-origin-when-cross-origin';
-      frameWrap.append(iframe);
+    const title = document.createElement('div');
+    title.className = 'city-panel__fallback-title';
+    title.textContent = isLandmark ? data.title : data.camera.kind === 'external' ? data.camera.label : data.title;
 
-      // Attribution & YouTube link strictly BELOW the 16:9 frame
-      const mediaFoot = document.createElement('div');
-      mediaFoot.className = 'city-panel__media-foot';
-      mediaFoot.innerHTML = `
-        <span class="city-panel__provider">${yt.provider}</span>
-        <a class="city-panel__ext-link" href="https://www.youtube.com/watch?v=${yt.videoId}" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
-      `;
-
-      mediaSection.append(mediaHead, frameWrap, mediaFoot);
+    const note = document.createElement('p');
+    note.className = 'city-panel__fallback-note';
+    if (isLandmark) {
+      const lead = data.tagline ? `${data.tagline}. ` : '';
+      note.textContent = `${lead}No public webcam is located within ${data.searchRadiusKm.toFixed(1)} km of this landmark — live weather telemetry below reflects current București conditions.`;
+    } else if (data.camera.kind === 'external') {
+      note.textContent = data.camera.note;
     } else {
-      const ext = data.camera;
-      const fallbackCard = document.createElement('div');
-      fallbackCard.className = 'city-panel__fallback-card';
-
-      const fbTag = document.createElement('div');
-      fbTag.className = 'city-panel__fallback-tag';
-      fbTag.textContent = 'LIVE TELEMETRY · PUBLIC CAM DIRECTORY';
-
-      const fbTitle = document.createElement('div');
-      fbTitle.className = 'city-panel__fallback-title';
-      fbTitle.textContent = ext.label;
-
-      const fbNote = document.createElement('p');
-      fbNote.className = 'city-panel__fallback-note';
-      fbNote.textContent = data.tagline ? `${data.tagline}. ${ext.note}` : ext.note;
-
-      const fbBtn = document.createElement('a');
-      fbBtn.className = 'city-panel__official-btn';
-      fbBtn.href = ext.url;
-      fbBtn.target = '_blank';
-      fbBtn.rel = 'noopener noreferrer';
-      fbBtn.textContent = `Open Official Cam (${ext.provider}) ↗`;
-
-      fallbackCard.append(fbTag, fbTitle, fbNote, fbBtn);
-      mediaSection.append(fallbackCard);
+      note.textContent = `No active webcam found within ${data.searchRadiusKm} km.`;
     }
+
+    card.append(tag, title, note);
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'city-panel__fallback-actions';
+
+    if (isLandmark && data.jumpToBucurestiLiveAction) {
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'city-panel__official-btn city-panel__official-btn--primary';
+      jumpBtn.textContent = '● View Calea Victoriei 24/7 Live Cam →';
+      jumpBtn.addEventListener('click', () => {
+        this.callbacks.onSelectTap?.();
+        data.jumpToBucurestiLiveAction?.();
+      });
+      btnRow.append(jumpBtn);
+    }
+
+    if (data.camera.kind === 'external') {
+      const extBtn = document.createElement('a');
+      extBtn.className = 'city-panel__official-btn';
+      extBtn.href = data.camera.url;
+      extBtn.target = '_blank';
+      extBtn.rel = 'noopener noreferrer';
+      extBtn.textContent = isLandmark
+        ? `Nearby București Public Cams (${data.camera.provider}) ↗`
+        : `Open Official Cam Directory (${data.camera.provider}) ↗`;
+      btnRow.append(extBtn);
+    }
+
+    card.append(btnRow);
+    mediaSection.append(card);
   }
 
   private renderTelemetryHtml(weather: CityWeather | undefined): string {
@@ -539,7 +786,7 @@ export class CityPanel {
 }
 
 /**
- * Click-to-Play 2×2 Multi-Cam Wall of 4 verified live Romanian YouTube streams.
+ * Click-to-Play 2×2 Multi-Cam Wall of 4 verified live 24/7 Romanian YouTube streams.
  * Strict Multi-Cam Rules:
  *   - NO simultaneous autoplay (each tile starts as click-to-play poster card)
  *   - Every tile >= 200×200 px
@@ -587,7 +834,6 @@ export class MultiCamWall {
     if (!this.open) return;
     this.open = false;
     this.overlayEl.classList.remove('is-open');
-    // Unmount all iframes cleanly on close
     this.overlayEl.innerHTML = '';
     this.onCloseCb();
   }
@@ -604,7 +850,7 @@ export class MultiCamWall {
       <div class="multicam-header__left">
         <span class="city-panel__live-dot"></span>
         <span class="multicam-header__title">România Live · Multi-Cam Wall</span>
-        <span class="multicam-header__hint">Click any tile to play · 4 verified 24/7 streams</span>
+        <span class="multicam-header__hint">Click any tile to play · 4 verified 24/7 live streams</span>
       </div>
     `;
 
@@ -646,7 +892,7 @@ export class MultiCamWall {
     const posterBtn = document.createElement('button');
     posterBtn.type = 'button';
     posterBtn.className = 'multicam-tile__poster';
-    posterBtn.setAttribute('aria-label', `Play live stream: ${cam.title}`);
+    posterBtn.setAttribute('aria-label', `Play live 24/7 stream: ${cam.title}`);
 
     const img = document.createElement('img');
     img.className = 'multicam-tile__thumb';
@@ -656,11 +902,10 @@ export class MultiCamWall {
 
     const playPill = document.createElement('span');
     playPill.className = 'multicam-tile__play';
-    playPill.textContent = '▶ Play Live Stream';
+    playPill.textContent = '▶ Play Live 24/7';
 
     posterBtn.append(img, playPill);
     posterBtn.addEventListener('click', () => {
-      // Replace poster cleanly with unobstructed YouTube iframe on user click
       mediaBox.innerHTML = '';
       const iframe = document.createElement('iframe');
       iframe.className = 'multicam-tile__iframe';
@@ -675,7 +920,6 @@ export class MultiCamWall {
 
     mediaBox.append(posterBtn);
 
-    // Footer strictly BELOW the media area
     const tileFoot = document.createElement('div');
     tileFoot.className = 'multicam-tile__foot';
     tileFoot.innerHTML = `
