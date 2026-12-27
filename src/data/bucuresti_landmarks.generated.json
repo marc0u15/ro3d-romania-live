@@ -1,0 +1,193 @@
+{
+  "projection": {
+    "latCenter": 44.4435,
+    "lonCenter": 26.072,
+    "kmPerDegLat": 111.32,
+    "kmPerDegLon": 79.475943,
+    "scenePerKm": 1.65,
+    "plinthHalfX": 6.85,
+    "plinthHalfY": 5.95,
+    "plinthCornerR": 1.35
+  },
+  "sectors": [
+    {
+      "id": "sector-1",
+      "name": "Sector 1",
+      "verifiedSector": "Sector 1",
+      "lat": 44.4585,
+      "lon": 26.0825
+    },
+    {
+      "id": "sector-2",
+      "name": "Sector 2",
+      "verifiedSector": "Sector 2",
+      "lat": 44.4525,
+      "lon": 26.1105
+    },
+    {
+      "id": "sector-3",
+      "name": "Sector 3",
+      "verifiedSector": "Sector 3",
+      "lat": 44.4285,
+      "lon": 26.112
+    },
+    {
+      "id": "sector-4",
+      "name": "Sector 4",
+      "verifiedSector": "Sector 4",
+      "lat": 44.4175,
+      "lon": 26.1035
+    },
+    {
+      "id": "sector-5",
+      "name": "Sector 5",
+      "verifiedSector": "Sector 5",
+      "lat": 44.424,
+      "lon": 26.0825
+    },
+    {
+      "id": "sector-6",
+      "name": "Sector 6",
+      "verifiedSector": "Sector 6",
+      "lat": 44.432,
+      "lon": 26.0435
+    }
+  ],
+  "zones": [
+    {
+      "id": "piata-universitatii",
+      "name": "Piața Universității",
+      "sector": "Sector 1",
+      "tagline": "Intercontinental Tower & Km 0",
+      "lat": 44.4362,
+      "lon": 26.1025,
+      "pinHeight": 0.72,
+      "cameraOffset": {
+        "x": 1.15,
+        "y": 1.85,
+        "z": 2.15
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "piata-unirii",
+      "name": "Piața Unirii",
+      "sector": "Sector 3",
+      "tagline": "Monumental Fountains & Bd. Unirii",
+      "lat": 44.4268,
+      "lon": 26.1025,
+      "pinHeight": 0.24,
+      "cameraOffset": {
+        "x": 1.3,
+        "y": 1.7,
+        "z": 2.1
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "palatul-parlamentului",
+      "name": "Palatul Parlamentului",
+      "sector": "Sector 5",
+      "tagline": "Piața Constituției & Grand Colonnade",
+      "lat": 44.4275,
+      "lon": 26.0873,
+      "pinHeight": 0.62,
+      "cameraOffset": {
+        "x": 1.55,
+        "y": 1.8,
+        "z": 2.2
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "arcul-de-triumf",
+      "name": "Arcul de Triumf",
+      "sector": "Sector 1",
+      "tagline": "Kiseleff Roundabout & Herăstrău",
+      "lat": 44.46719,
+      "lon": 26.07812,
+      "pinHeight": 0.44,
+      "cameraOffset": {
+        "x": 1.15,
+        "y": 1.65,
+        "z": 2.05
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "calea-victoriei",
+      "name": "Calea Victoriei",
+      "sector": "Sector 1",
+      "tagline": "Ateneul Român & Historic Promenade",
+      "lat": 44.44132,
+      "lon": 26.09722,
+      "pinHeight": 0.44,
+      "cameraOffset": {
+        "x": -1.1,
+        "y": 1.75,
+        "z": 2.1
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "parcul-cismigiu",
+      "name": "Parcul Cișmigiu",
+      "sector": "Sector 1",
+      "tagline": "Historic Botanical Gardens & Lake",
+      "lat": 44.4368,
+      "lon": 26.09072,
+      "pinHeight": 0.22,
+      "cameraOffset": {
+        "x": -1.1,
+        "y": 1.65,
+        "z": 2.0
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "politehnica-upb",
+      "name": "Politehnica UPB / ETTI",
+      "sector": "Sector 6",
+      "tagline": "UPB Rectorat & Campus Leu (ETTI)",
+      "lat": 44.43848,
+      "lon": 26.05145,
+      "pinHeight": 0.44,
+      "cameraOffset": {
+        "x": 1.35,
+        "y": 1.75,
+        "z": 2.25
+      },
+      "chunk": "sector-6"
+    },
+    {
+      "id": "afi-cotroceni",
+      "name": "AFI Cotroceni",
+      "sector": "Sector 6",
+      "tagline": "Curved Atrium Dome · Vasile Milea / Timișoara",
+      "lat": 44.43012,
+      "lon": 26.05221,
+      "pinHeight": 0.36,
+      "cameraOffset": {
+        "x": 1.25,
+        "y": 1.65,
+        "z": 2.1
+      },
+      "chunk": "sector-6"
+    },
+    {
+      "id": "parcul-drumul-taberei",
+      "name": "Parcul Drumul Taberei",
+      "sector": "Sector 6",
+      "tagline": "Curved Lake Bridge & Serele Exotice Domes",
+      "lat": 44.42012,
+      "lon": 26.03152,
+      "pinHeight": 0.28,
+      "cameraOffset": {
+        "x": 1.25,
+        "y": 1.6,
+        "z": 2.05
+      },
+      "chunk": "sector-6"
+    }
+  ]
+}

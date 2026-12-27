@@ -1,0 +1,720 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Atmosphere } from './Atmosphere';
+import { CameraController, OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET } from './CameraController';
+import { RomaniaMap } from './RomaniaMap';
+import { CityBeacons } from './CityBeacons';
+import { CityScene, type ProjectedSectorLabel } from './CityScene';
+import type { MapLayer } from './MapLayer';
+import { ROMANIAN_CITIES } from '../data/cities';
+import { getCity3DConfig } from '../data/cityRegistry';
+import type { City3DConfig, CityCameraZone, RomanianCity } from '../data/types';
+
+const OBSIDIAN_BG = 0x05070c;
+const FOG_DENSITY = 0.0125;
+
+export type SceneMode = 'country' | 'city';
+
+export interface HoverTooltipState {
+  kind: 'country-city' | 'city-zone';
+  title: string;
+  subtitle: string;
+  metaLeft: string;
+  metaRight: string;
+  badge?: string;
+  screenX: number;
+  screenY: number;
+}
+
+export interface CityLodHudState {
+  cameraDist: number;
+  closeLod: number;
+  sectors: ProjectedSectorLabel[];
+}
+
+export interface StageCallbacks {
+  onModeChange?: (mode: SceneMode, cityConfig: City3DConfig | null) => void;
+  onTransitionVeil?: (opacity: number) => void;
+  onHoverChange?: (tooltip: HoverTooltipState | null) => void;
+  onSelectCityChange?: (city: RomanianCity | null) => void;
+  onSelectZoneChange?: (zone: CityCameraZone | null) => void;
+  onCityLodFrame?: (lod: CityLodHudState) => void;
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export class Stage {
+  public readonly scene: THREE.Scene;
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly cameraController: CameraController;
+
+  private readonly container: HTMLElement;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
+  private readonly renderTarget: THREE.WebGLRenderTarget;
+  private readonly atmosphere: Atmosphere;
+  private readonly romaniaMap: RomaniaMap;
+  private readonly callbacks: StageCallbacks;
+
+  /** Modular country map overlay layers (Beacons, future WeatherFX / Seismic / Traffic) */
+  private readonly countryLayers: MapLayer[] = [];
+  /** Lazy-instantiated 3D city scenes keyed by slug from CITY_3D_REGISTRY */
+  private readonly cityScenes = new Map<string, CityScene>();
+
+  private cityBeacons: CityBeacons | null = null;
+  private activeCityScene: CityScene | null = null;
+  private mode: SceneMode = 'country';
+  private isTransitioning = false;
+
+  private pointerHoverIndex = -1;
+  private externalHoverIndex = -1;
+  private selectedCityId: string | null = null;
+  private selectedZoneId: string | null = null;
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2(-99, -99);
+  private readonly projectedVec = new THREE.Vector3();
+  private pointerDownPos = { x: 0, y: 0 };
+  private isPointerOverCanvas = false;
+
+  private animationFrameId: number | null = null;
+  private startTimeMs = 0;
+  private lastFrameMs = 0;
+  private isDisposed = false;
+
+  private readonly onResizeBound: () => void;
+  private readonly onPointerMoveBound: (e: PointerEvent) => void;
+  private readonly onPointerDownBound: (e: PointerEvent) => void;
+  private readonly onPointerUpBound: (e: PointerEvent) => void;
+  private readonly onPointerLeaveBound: () => void;
+
+  constructor(container: HTMLElement, callbacks: StageCallbacks = {}) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(OBSIDIAN_BG);
+    this.scene.fog = new THREE.FogExp2(OBSIDIAN_BG, FOG_DENSITY);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(width, height, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
+    container.appendChild(this.renderer.domElement);
+
+    this.cameraController = new CameraController(this.renderer.domElement, width, height);
+
+    this.atmosphere = new Atmosphere(pixelRatio);
+    this.scene.add(this.atmosphere.group);
+
+    this.romaniaMap = new RomaniaMap();
+    this.scene.add(this.romaniaMap.group);
+
+    this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+    });
+
+    this.composer = new EffectComposer(this.renderer, this.renderTarget);
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(width, height);
+
+    const renderPass = new RenderPass(this.scene, this.cameraController.camera);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+      0.45,
+      0.38,
+      0.92,
+    );
+    const outputPass = new OutputPass();
+
+    this.composer.addPass(renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(outputPass);
+
+    this.onResizeBound = this.handleResize.bind(this);
+    this.onPointerMoveBound = this.handlePointerMove.bind(this);
+    this.onPointerDownBound = this.handlePointerDown.bind(this);
+    this.onPointerUpBound = this.handlePointerUp.bind(this);
+    this.onPointerLeaveBound = this.handlePointerLeave.bind(this);
+
+    window.addEventListener('resize', this.onResizeBound);
+    this.renderer.domElement.addEventListener('pointermove', this.onPointerMoveBound);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDownBound);
+    this.renderer.domElement.addEventListener('pointerup', this.onPointerUpBound);
+    this.renderer.domElement.addEventListener('pointerleave', this.onPointerLeaveBound);
+  }
+
+  public async init(): Promise<void> {
+    const terrainMesh = await this.romaniaMap.load(OBSIDIAN_BG, FOG_DENSITY);
+    if (this.isDisposed) return;
+
+    this.cityBeacons = new CityBeacons(ROMANIAN_CITIES, terrainMesh);
+    this.scene.add(this.cityBeacons.group);
+    this.registerCountryLayer(this.cityBeacons);
+    // NOTE: 3D City GLBs (city_bucuresti.glb & city_bucuresti_s6.glb) are strictly
+    // lazy-loaded on demand via CITY_3D_REGISTRY — NEVER loaded at initial boot!
+  }
+
+  public registerCountryLayer(layer: MapLayer): void {
+    this.countryLayers.push(layer);
+  }
+
+  public start(): void {
+    if (this.animationFrameId !== null || this.isDisposed) return;
+    this.startTimeMs = performance.now();
+    this.lastFrameMs = this.startTimeMs;
+    this.tick(this.startTimeMs);
+  }
+
+  public getMode(): SceneMode {
+    return this.mode;
+  }
+
+  private getOrCreateCityScene(citySlug: string): CityScene | null {
+    const existing = this.cityScenes.get(citySlug);
+    if (existing) return existing;
+
+    const config = getCity3DConfig(citySlug);
+    if (!config) return null;
+
+    const sceneInstance = new CityScene(config);
+    this.scene.add(sceneInstance.group);
+    this.cityScenes.set(citySlug, sceneInstance);
+    return sceneInstance;
+  }
+
+  public selectCountryCity(cityId: string): void {
+    if (this.isTransitioning || !this.cityBeacons) return;
+    const record = this.cityBeacons.getRecordById(cityId);
+    if (!record) return;
+
+    if (record.city.has3DCity && getCity3DConfig(record.city.id)) {
+      void this.enter3DCity(record.city);
+      return;
+    }
+
+    if (this.mode === 'city') {
+      void this.exitToCountry(cityId);
+      return;
+    }
+
+    this.selectedCityId = record.city.id;
+    this.cityBeacons.setSelected(record.index);
+    this.callbacks.onSelectCityChange?.(record.city);
+
+    const offset = record.city.cameraOffset ?? { x: 0.6, y: 2.2, z: 2.85 };
+    const targetPos = new THREE.Vector3(
+      record.position.x,
+      record.position.y + 0.14,
+      record.position.z,
+    );
+    const cameraPos = new THREE.Vector3(
+      record.position.x + offset.x,
+      record.position.y + offset.y,
+      record.position.z + offset.z,
+    );
+
+    void this.cameraController.flyTo(cameraPos, targetPos, 1100);
+  }
+
+  public async enter3DCity(city: RomanianCity): Promise<void> {
+    if (this.isTransitioning || !this.cityBeacons) return;
+    if (this.mode === 'city') return;
+
+    const cityScene = this.getOrCreateCityScene(city.id);
+    if (!cityScene) return;
+
+    const record = this.cityBeacons.getRecordById(city.id);
+    if (!record) return;
+
+    this.isTransitioning = true;
+    this.clearHoverState();
+
+    this.selectedCityId = city.id;
+    this.cityBeacons.setSelected(record.index);
+    this.callbacks.onSelectCityChange?.(city);
+
+    // On-demand lazy load of city base GLB (and Sector 6 hero chunk) during the 0.85s dive
+    const baseLoadTask = cityScene.ensureBaseLoaded(OBSIDIAN_BG, FOG_DENSITY);
+
+    const diveTarget = new THREE.Vector3(record.position.x, record.position.y + 0.05, record.position.z);
+    const divePos = new THREE.Vector3(record.position.x + 0.25, record.position.y + 1.45, record.position.z + 1.85);
+    const flyTask = this.cameraController.flyTo(divePos, diveTarget, 850);
+
+    window.setTimeout(() => {
+      if (!this.isDisposed && this.isTransitioning) {
+        this.callbacks.onTransitionVeil?.(0.88);
+      }
+    }, 620);
+
+    await Promise.all([flyTask, baseLoadTask]);
+    if (this.isDisposed) return;
+
+    // Lazily stream Sector 6 hero detail chunk immediately upon entering București so the
+    // full 6-sector plinth stitches seamlessly while remaining strictly off the boot bundle
+    void cityScene.ensureAllDetailChunksLoaded(OBSIDIAN_BG, FOG_DENSITY);
+
+    this.romaniaMap.group.visible = false;
+    for (const layer of this.countryLayers) layer.setVisible(false);
+
+    cityScene.group.visible = true;
+    this.activeCityScene = cityScene;
+    this.mode = 'city';
+    this.selectedZoneId = null;
+    cityScene.setSelectedZone(-1);
+
+    const { macroCameraPos, macroCameraTarget } = cityScene.config;
+    const macroPosVec = new THREE.Vector3(macroCameraPos.x, macroCameraPos.y, macroCameraPos.z);
+    const macroTargetVec = new THREE.Vector3(
+      macroCameraTarget.x,
+      macroCameraTarget.y,
+      macroCameraTarget.z,
+    );
+
+    this.cameraController.cancelFlyTo();
+    this.cameraController.camera.position.set(
+      macroPosVec.x + 0.5,
+      macroPosVec.y + 1.6,
+      macroPosVec.z + 1.8,
+    );
+    this.cameraController.controls.target.copy(macroTargetVec);
+    this.cameraController.controls.minDistance = 2.0;
+    this.cameraController.controls.maxDistance = 19.5;
+    this.cameraController.controls.update();
+
+    this.callbacks.onModeChange?.('city', cityScene.config);
+    this.callbacks.onSelectZoneChange?.(null);
+
+    await waitMs(45);
+    this.callbacks.onTransitionVeil?.(0);
+    await this.cameraController.flyTo(macroPosVec, macroTargetVec, 760);
+
+    this.isTransitioning = false;
+  }
+
+  public async focusDetailChunk(chunkId: string): Promise<void> {
+    if (this.isTransitioning || this.mode !== 'city' || !this.activeCityScene) return;
+    const chunk = this.activeCityScene.config.detailChunks.find((c) => c.id === chunkId);
+    if (!chunk) return;
+
+    await this.activeCityScene.ensureDetailChunkLoaded(chunkId, OBSIDIAN_BG, FOG_DENSITY);
+    if (this.isDisposed) return;
+
+    this.selectedZoneId = null;
+    this.activeCityScene.setSelectedZone(-1);
+    this.callbacks.onSelectZoneChange?.(null);
+
+    const pos = new THREE.Vector3(
+      chunk.focusCameraPos.x,
+      chunk.focusCameraPos.y,
+      chunk.focusCameraPos.z,
+    );
+    const target = new THREE.Vector3(
+      chunk.focusCameraTarget.x,
+      chunk.focusCameraTarget.y,
+      chunk.focusCameraTarget.z,
+    );
+    void this.cameraController.flyTo(pos, target, 1050);
+  }
+
+  public async exitToCountry(focusCityId?: string): Promise<void> {
+    if (this.isTransitioning) return;
+
+    if (this.mode === 'country') {
+      this.resetOverview();
+      return;
+    }
+
+    this.isTransitioning = true;
+    this.clearHoverState();
+
+    const pullPos = this.cameraController.camera.position.clone().add(new THREE.Vector3(0, 2.2, 2.4));
+    const pullTarget = this.cameraController.controls.target.clone();
+    const pullTask = this.cameraController.flyTo(pullPos, pullTarget, 340);
+    this.callbacks.onTransitionVeil?.(0.88);
+
+    await pullTask;
+    if (this.isDisposed) return;
+
+    if (this.activeCityScene) {
+      this.activeCityScene.group.visible = false;
+      this.activeCityScene.setSelectedZone(-1);
+    }
+    this.activeCityScene = null;
+
+    this.romaniaMap.group.visible = true;
+    for (const layer of this.countryLayers) layer.setVisible(true);
+    this.mode = 'country';
+    this.selectedZoneId = null;
+
+    this.cameraController.controls.minDistance = 2.6;
+    this.cameraController.controls.maxDistance = 32;
+
+    const bucRec = this.cityBeacons?.getRecordById(this.selectedCityId ?? 'bucuresti');
+    if (bucRec) {
+      this.cameraController.camera.position.set(
+        bucRec.position.x + 0.35,
+        bucRec.position.y + 2.4,
+        bucRec.position.z + 3.2,
+      );
+      this.cameraController.controls.target.set(
+        bucRec.position.x,
+        bucRec.position.y + 0.1,
+        bucRec.position.z,
+      );
+      this.cameraController.controls.update();
+    }
+
+    this.selectedCityId = null;
+    this.cityBeacons?.setSelected(-1);
+    this.callbacks.onSelectZoneChange?.(null);
+    this.callbacks.onSelectCityChange?.(null);
+    this.callbacks.onModeChange?.('country', null);
+
+    await waitMs(45);
+    this.callbacks.onTransitionVeil?.(0);
+
+    if (focusCityId) {
+      this.isTransitioning = false;
+      this.selectCountryCity(focusCityId);
+      return;
+    }
+
+    await this.cameraController.flyTo(OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET, 900);
+    this.isTransitioning = false;
+  }
+
+  public async flyToCityZone(zoneId: string): Promise<void> {
+    if (this.isTransitioning || this.mode !== 'city' || !this.activeCityScene) return;
+    const rec = this.activeCityScene.getZoneRecordById(zoneId);
+    if (!rec) return;
+
+    if (rec.zone.chunk !== 'central') {
+      await this.activeCityScene.ensureDetailChunkLoaded(rec.zone.chunk, OBSIDIAN_BG, FOG_DENSITY);
+      if (this.isDisposed) return;
+    }
+
+    this.selectedZoneId = rec.zone.id;
+    this.activeCityScene.setSelectedZone(rec.index);
+    this.callbacks.onSelectZoneChange?.(rec.zone);
+
+    const off = rec.zone.cameraOffset;
+    const target = new THREE.Vector3(rec.position.x, rec.position.y * 0.45, rec.position.z);
+    const camPos = new THREE.Vector3(
+      rec.position.x + off.x,
+      rec.position.y + off.y,
+      rec.position.z + off.z,
+    );
+
+    void this.cameraController.flyTo(camPos, target, 950);
+  }
+
+  public resetOverview(): void {
+    if (this.isTransitioning) return;
+    if (this.mode === 'city') {
+      void this.exitToCountry();
+      return;
+    }
+    this.selectedCityId = null;
+    this.cityBeacons?.setSelected(-1);
+    this.callbacks.onSelectCityChange?.(null);
+    void this.cameraController.resetOverview(1050);
+  }
+
+  public setExternalHoverCity(cityId: string | null): void {
+    if (this.mode !== 'country' || !this.cityBeacons) return;
+    if (cityId === null) {
+      this.externalHoverIndex = -1;
+    } else {
+      const rec = this.cityBeacons.getRecordById(cityId);
+      this.externalHoverIndex = rec ? rec.index : -1;
+    }
+    this.syncHoverVisuals();
+  }
+
+  public setExternalHoverZone(zoneId: string | null): void {
+    if (this.mode !== 'city' || !this.activeCityScene) return;
+    if (zoneId === null) {
+      this.externalHoverIndex = -1;
+    } else {
+      const rec = this.activeCityScene.getZoneRecordById(zoneId);
+      this.externalHoverIndex = rec ? rec.index : -1;
+    }
+    this.syncHoverVisuals();
+  }
+
+  public getSelectedCityId(): string | null {
+    return this.selectedCityId;
+  }
+
+  public getSelectedZoneId(): string | null {
+    return this.selectedZoneId;
+  }
+
+  private clearHoverState(): void {
+    this.pointerHoverIndex = -1;
+    this.externalHoverIndex = -1;
+    this.cityBeacons?.setHovered(-1);
+    this.activeCityScene?.setHoveredZone(-1);
+    this.container.style.cursor = '';
+    this.callbacks.onHoverChange?.(null);
+  }
+
+  private handlePointerMove(event: PointerEvent): void {
+    if (this.isTransitioning) return;
+    this.isPointerOverCanvas = true;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((event.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
+    this.pointerNdc.y = -((event.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1;
+
+    this.updatePointerHover();
+  }
+
+  private handlePointerDown(event: PointerEvent): void {
+    this.pointerDownPos = { x: event.clientX, y: event.clientY };
+  }
+
+  private handlePointerUp(event: PointerEvent): void {
+    if (this.isTransitioning) return;
+    const dx = event.clientX - this.pointerDownPos.x;
+    const dy = event.clientY - this.pointerDownPos.y;
+    if (dx * dx + dy * dy > 36) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((event.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
+    this.pointerNdc.y = -((event.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1;
+
+    const hitIndex = this.pickInteractiveIndex();
+    if (hitIndex < 0) return;
+
+    if (this.mode === 'country' && this.cityBeacons) {
+      this.selectCountryCity(this.cityBeacons.records[hitIndex].city.id);
+    } else if (this.mode === 'city' && this.activeCityScene?.zoneRecords[hitIndex]) {
+      void this.flyToCityZone(this.activeCityScene.zoneRecords[hitIndex].zone.id);
+    }
+  }
+
+  private handlePointerLeave(): void {
+    this.isPointerOverCanvas = false;
+    this.pointerHoverIndex = -1;
+    this.syncHoverVisuals();
+  }
+
+  private pickInteractiveIndex(): number {
+    this.raycaster.setFromCamera(this.pointerNdc, this.cameraController.camera);
+
+    if (this.mode === 'country' && this.cityBeacons) {
+      const hits = this.raycaster.intersectObject(this.cityBeacons.hitMesh, false);
+      if (hits.length > 0 && hits[0].instanceId !== undefined) {
+        return hits[0].instanceId;
+      }
+      return -1;
+    }
+
+    if (
+      this.mode === 'city' &&
+      this.activeCityScene?.zoneHitMesh &&
+      this.activeCityScene.zoneHitMesh.visible
+    ) {
+      const hits = this.raycaster.intersectObject(this.activeCityScene.zoneHitMesh, false);
+      if (hits.length > 0 && hits[0].instanceId !== undefined) {
+        return hits[0].instanceId;
+      }
+    }
+
+    return -1;
+  }
+
+  private updatePointerHover(): void {
+    if (!this.isPointerOverCanvas) return;
+    const nextIdx = this.pickInteractiveIndex();
+    if (nextIdx !== this.pointerHoverIndex) {
+      this.pointerHoverIndex = nextIdx;
+      this.syncHoverVisuals();
+    }
+  }
+
+  private syncHoverVisuals(): void {
+    const activeHover =
+      this.pointerHoverIndex >= 0 ? this.pointerHoverIndex : this.externalHoverIndex;
+
+    if (this.mode === 'country') {
+      this.cityBeacons?.setHovered(activeHover);
+      this.activeCityScene?.setHoveredZone(-1);
+    } else {
+      this.activeCityScene?.setHoveredZone(activeHover);
+      this.cityBeacons?.setHovered(-1);
+    }
+
+    this.container.style.cursor = this.pointerHoverIndex >= 0 ? 'pointer' : '';
+    this.emitTooltipPosition();
+  }
+
+  private emitTooltipPosition(): void {
+    const activeHover =
+      this.pointerHoverIndex >= 0 ? this.pointerHoverIndex : this.externalHoverIndex;
+    if (activeHover < 0) {
+      this.callbacks.onHoverChange?.(null);
+      return;
+    }
+
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+
+    if (this.mode === 'country' && this.cityBeacons) {
+      const record = this.cityBeacons.records[activeHover];
+      if (!record) return;
+      this.projectedVec.set(record.position.x, record.position.y + 0.3, record.position.z);
+      this.projectedVec.project(this.cameraController.camera);
+      if (this.projectedVec.z > 1) {
+        this.callbacks.onHoverChange?.(null);
+        return;
+      }
+      this.callbacks.onHoverChange?.({
+        kind: 'country-city',
+        title: record.city.name,
+        subtitle: record.city.region,
+        metaLeft: `${record.city.elevationM} m`,
+        metaRight: `${record.city.coords.lat.toFixed(2)}°N, ${record.city.coords.lon.toFixed(2)}°E`,
+        badge: record.city.has3DCity ? '3D CITY' : undefined,
+        screenX: (this.projectedVec.x * 0.5 + 0.5) * width,
+        screenY: (-this.projectedVec.y * 0.5 + 0.5) * height,
+      });
+      return;
+    }
+
+    if (this.mode === 'city' && this.activeCityScene) {
+      const rec = this.activeCityScene.zoneRecords[activeHover];
+      if (!rec) return;
+      this.projectedVec.set(rec.position.x, rec.position.y + 0.32, rec.position.z);
+      this.projectedVec.project(this.cameraController.camera);
+      if (this.projectedVec.z > 1) {
+        this.callbacks.onHoverChange?.(null);
+        return;
+      }
+      this.callbacks.onHoverChange?.({
+        kind: 'city-zone',
+        title: rec.zone.name,
+        subtitle: rec.zone.sector,
+        metaLeft: rec.zone.tagline,
+        metaRight: `${rec.zone.coords.lat.toFixed(4)}°N`,
+        badge: 'CAM ZONE',
+        screenX: (this.projectedVec.x * 0.5 + 0.5) * width,
+        screenY: (-this.projectedVec.y * 0.5 + 0.5) * height,
+      });
+    }
+  }
+
+  private tick = (nowMs: number): void => {
+    if (this.isDisposed) return;
+    this.animationFrameId = window.requestAnimationFrame(this.tick);
+
+    const dt = Math.min((nowMs - this.lastFrameMs) * 0.001, 0.1);
+    this.lastFrameMs = nowMs;
+    const elapsedSec = (nowMs - this.startTimeMs) * 0.001;
+
+    this.atmosphere.update(elapsedSec);
+    this.cameraController.update(nowMs);
+
+    if (this.mode === 'country') {
+      this.romaniaMap.update(elapsedSec);
+      for (const layer of this.countryLayers) {
+        layer.update(dt, elapsedSec);
+      }
+    } else if (this.activeCityScene) {
+      const cameraDist = this.cameraController.camera.position.distanceTo(
+        this.cameraController.controls.target,
+      );
+      this.activeCityScene.update(elapsedSec, cameraDist);
+
+      const width = this.container.clientWidth;
+      const height = this.container.clientHeight;
+      this.callbacks.onCityLodFrame?.({
+        cameraDist,
+        closeLod: this.activeCityScene.getCloseLod(),
+        sectors: this.activeCityScene.getProjectedSectors(
+          this.cameraController.camera,
+          width,
+          height,
+        ),
+      });
+    }
+
+    if (this.pointerHoverIndex >= 0 || this.externalHoverIndex >= 0) {
+      this.emitTooltipPosition();
+    }
+
+    this.composer.render();
+  };
+
+  private handleResize(): void {
+    if (this.isDisposed) return;
+
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.cameraController.resize(width, height);
+    this.atmosphere.setPixelRatio(pixelRatio);
+
+    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(width, height, false);
+
+    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setSize(width, height);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(width * 0.5)),
+      Math.max(1, Math.floor(height * 0.5)),
+    );
+  }
+
+  public dispose(): void {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+
+    if (this.animationFrameId !== null) {
+      window.cancelAnimationFrame(this.animationFrameId);
+      this.animationFrameId = null;
+    }
+
+    window.removeEventListener('resize', this.onResizeBound);
+    this.renderer.domElement.removeEventListener('pointermove', this.onPointerMoveBound);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDownBound);
+    this.renderer.domElement.removeEventListener('pointerup', this.onPointerUpBound);
+    this.renderer.domElement.removeEventListener('pointerleave', this.onPointerLeaveBound);
+
+    for (const cs of this.cityScenes.values()) cs.dispose();
+    this.cityScenes.clear();
+
+    for (const layer of this.countryLayers) layer.dispose();
+    this.countryLayers.length = 0;
+
+    this.romaniaMap.dispose();
+    this.atmosphere.dispose();
+    this.cameraController.dispose();
+    this.bloomPass.dispose();
+    this.composer.dispose();
+    this.renderTarget.dispose();
+    this.renderer.dispose();
+
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
