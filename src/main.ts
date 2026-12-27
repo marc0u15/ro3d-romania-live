@@ -16,6 +16,9 @@ const stage = new Stage(webglMount, {
   onModeChange: (mode, cityConfig) => {
     hud?.setMode(mode, cityConfig);
   },
+  onCitySubViewChange: (subView) => {
+    hud?.setCitySubView(subView);
+  },
   onTransitionVeil: (opacity) => {
     hud?.setTransitionVeil(opacity);
   },
@@ -25,8 +28,11 @@ const stage = new Stage(webglMount, {
   onSelectCityChange: (city, weather) => {
     hud?.setSelectedCity(city, weather);
   },
-  onSelectZoneChange: (zone) => {
-    hud?.setSelectedZone(zone);
+  onSelectSectorChange: (sector, weather) => {
+    hud?.setSelectedSector(sector, weather);
+  },
+  onSelectZoneChange: (zone, weather) => {
+    hud?.setSelectedZone(zone, weather);
   },
   onCityLodFrame: (lod) => {
     hud?.updateCityLod(lod);
@@ -47,14 +53,14 @@ hud = new Hud(hudRoot, {
   onHoverCity: (cityId) => {
     stage.setExternalHoverCity(cityId);
   },
+  onFocusSector: (sectorId) => {
+    void stage.focusCitySector(sectorId);
+  },
   onSelectZone: (zoneId) => {
     void stage.flyToCityZone(zoneId);
   },
   onHoverZone: (zoneId) => {
     stage.setExternalHoverZone(zoneId);
-  },
-  onFocusDetailChunk: (chunkId) => {
-    void stage.focusDetailChunk(chunkId);
   },
   onSolarHourInput: (hour) => {
     stage.setSimulatedSolarHour(hour);
@@ -65,11 +71,14 @@ hud = new Hud(hudRoot, {
   onToggleWeatherFx: (enabled) => {
     stage.setWeatherFxEnabled(enabled);
   },
+  onRandomTeleport: () => {
+    stage.randomTeleport();
+  },
   onResetOverview: () => {
     stage.resetOverview();
   },
-  onExitCity: () => {
-    void stage.exitToCountry();
+  onCityBackStep: (isPanelOpen) => {
+    stage.handleCityBackStep(isPanelOpen);
   },
 });
 

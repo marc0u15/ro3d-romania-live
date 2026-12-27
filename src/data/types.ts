@@ -36,7 +36,11 @@ export interface RomanianCity {
 export interface CitySectorLabel {
   id: string;
   name: string;
+  tagline: string;
   coords: GeoCoordinate;
+  focusCameraPos: MapPosition3D;
+  focusCameraTarget: MapPosition3D;
+  detailChunkId?: string;
 }
 
 export interface CityCameraZone {

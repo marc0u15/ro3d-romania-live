@@ -24,8 +24,9 @@ export const CITY_3D_REGISTRY: Readonly<Record<string, City3DConfig>> = {
         focusCameraTarget: SECTOR_6_FOCUS_CAMERA.target,
       },
     ],
-    macroCameraPos: { x: 0.85, y: 8.2, z: 9.8 },
-    macroCameraTarget: { x: -0.25, y: 0.12, z: 0.45 },
+    // Framed cleanly so ALL 6 clickable Sector 1–6 labels sit visibly inside 1440x900 overview
+    macroCameraPos: { x: 0.45, y: 9.8, z: 11.2 },
+    macroCameraTarget: { x: -0.25, y: 0.1, z: 0.72 },
     sectors: BUCURESTI_SECTORS,
     zones: BUCURESTI_CAMERA_ZONES,
     latLonToScene: bucurestiLatLonToScene,

@@ -21,12 +21,72 @@ export function bucurestiLatLonToScene(lat: number, lon: number, y = 0): MapPosi
   };
 }
 
-/** Real OSM-verified Sector 1–6 label anchors */
-export const BUCURESTI_SECTORS: readonly CitySectorLabel[] = generatedData.sectors.map((s) => ({
-  id: s.id,
-  name: s.name,
-  coords: { lat: s.lat, lon: s.lon },
-}));
+/** Dramatic low-angle SW aerial framing sweeping Drumul Taberei -> AFI Cotroceni -> Politehnica UPB */
+export const SECTOR_6_FOCUS_CAMERA = {
+  position: { x: -6.2, y: 2.85, z: 6.45 },
+  target: { x: -3.25, y: 0.15, z: 2.25 },
+} as const;
+
+const SECTOR_CAMERA_PROFILES: Record<
+  string,
+  {
+    tagline: string;
+    focusCameraPos: MapPosition3D;
+    focusCameraTarget: MapPosition3D;
+    detailChunkId?: string;
+  }
+> = {
+  'sector-1': {
+    tagline: 'Piața Victoriei · Ateneul Român · Arcul de Triumf',
+    focusCameraPos: { x: 2.4, y: 3.1, z: 2.4 },
+    focusCameraTarget: { x: 1.6, y: 0.16, z: -1.6 },
+  },
+  'sector-2': {
+    tagline: 'Ștefan cel Mare · Floreasca · Obor',
+    focusCameraPos: { x: 6.2, y: 3.0, z: 2.0 },
+    focusCameraTarget: { x: 4.5, y: 0.14, z: -1.4 },
+  },
+  'sector-3': {
+    tagline: 'Piața Unirii Fountains · Bd. Unirii · Centrul Vechi',
+    focusCameraPos: { x: 5.8, y: 2.8, z: 5.6 },
+    focusCameraTarget: { x: 4.2, y: 0.14, z: 2.9 },
+  },
+  'sector-4': {
+    tagline: 'Parcul Carol I · Parcul Tineretului · Splaiul Unirii',
+    focusCameraPos: { x: 4.8, y: 2.9, z: 7.4 },
+    focusCameraTarget: { x: 3.8, y: 0.14, z: 4.3 },
+  },
+  'sector-5': {
+    tagline: 'Palatul Parlamentului · Dealul Arsenalului · Cotroceni',
+    focusCameraPos: { x: 3.6, y: 2.65, z: 5.6 },
+    focusCameraTarget: { x: 1.9, y: 0.22, z: 2.9 },
+  },
+  'sector-6': {
+    tagline: 'Drumul Taberei · AFI Cotroceni · Politehnica UPB / ETTI',
+    focusCameraPos: SECTOR_6_FOCUS_CAMERA.position,
+    focusCameraTarget: SECTOR_6_FOCUS_CAMERA.target,
+    detailChunkId: 'sector-6',
+  },
+};
+
+/** Real OSM-verified Sector 1–6 clickable anchors with curated camera framing */
+export const BUCURESTI_SECTORS: readonly CitySectorLabel[] = generatedData.sectors.map((s) => {
+  const profile = SECTOR_CAMERA_PROFILES[s.id];
+  const fallbackAnchor = bucurestiLatLonToScene(s.lat, s.lon, 0.15);
+  return {
+    id: s.id,
+    name: s.name,
+    tagline: profile?.tagline ?? s.name,
+    coords: { lat: s.lat, lon: s.lon },
+    focusCameraPos: profile?.focusCameraPos ?? {
+      x: fallbackAnchor.x + 1.6,
+      y: 2.9,
+      z: fallbackAnchor.z + 2.8,
+    },
+    focusCameraTarget: profile?.focusCameraTarget ?? fallbackAnchor,
+    detailChunkId: profile?.detailChunkId,
+  };
+});
 
 const SHORT_NAME_MAP: Record<string, string> = {
   'piata-universitatii': 'Universitate',
@@ -52,9 +112,3 @@ export const BUCURESTI_CAMERA_ZONES: readonly CityCameraZone[] = generatedData.z
   cameraOffset: z.cameraOffset,
   chunk: z.chunk,
 }));
-
-/** Dramatic low-angle SW aerial framing sweeping Drumul Taberei -> AFI Cotroceni -> Politehnica UPB */
-export const SECTOR_6_FOCUS_CAMERA = {
-  position: { x: -6.2, y: 2.85, z: 6.45 },
-  target: { x: -3.25, y: 0.15, z: 2.25 },
-} as const;

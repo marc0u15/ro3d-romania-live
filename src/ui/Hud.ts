@@ -1,33 +1,49 @@
 import { normalizeSearchText } from '../data/cities';
-import type { City3DConfig, CityCameraZone, RomanianCity } from '../data/types';
+import {
+  getCameraSourceForBucurestiZone,
+  getCameraSourceForCity,
+} from '../data/cameras';
+import type {
+  City3DConfig,
+  CityCameraZone,
+  CitySectorLabel,
+  RomanianCity,
+} from '../data/types';
 import type { SolarState } from '../scene/SolarLight';
-import type { CityLodHudState, HoverTooltipState, SceneMode } from '../scene/Stage';
+import type {
+  CityLodHudState,
+  CitySubView,
+  HoverTooltipState,
+  SceneMode,
+} from '../scene/Stage';
 import {
   formatFractionalHour,
   getBucharestNowParts,
   type CityWeather,
 } from '../services/weather';
+import { CityPanel, MultiCamWall } from './CityPanel';
 
 export interface HudOptions {
   cities: readonly RomanianCity[];
   onSelectCity: (cityId: string) => void;
   onHoverCity: (cityId: string | null) => void;
+  onFocusSector: (sectorId: string) => void;
   onSelectZone: (zoneId: string) => void;
   onHoverZone: (zoneId: string | null) => void;
-  onFocusDetailChunk: (chunkId: string) => void;
   onSolarHourInput: (hour: number) => void;
   onResetLiveSolar: () => void;
   onToggleWeatherFx: (enabled: boolean) => void;
+  onRandomTeleport: () => void;
   onResetOverview: () => void;
-  onExitCity: () => void;
+  onCityBackStep: (isPanelOpen: boolean) => void;
 }
 
 /**
  * Clean 5-Slot Floating Glassmorphic HUD:
  *   1. top-left      — Brand / Breadcrumbs / Live Bucharest Clock / LOD status
- *   2. top-right     — Weather FX toggle, Share Link, Sector 6 focus, Back / Reset
- *   3. bottom-center — Selected City Weather Telemetry + Solar Time Slider + Search/Zones
- *   4. right         — Reserved slide-in detail drawer slot (Milestone 3B-2)
+ *   2. top-right     — Random Teleport, Multi-Cam Wall, Weather FX, Share, Contextual Back/Reset
+ *   3. bottom-center — Solar Time Slider + Search (Country) OR Sector 1–6 + Scrollable Zones (City)
+ *   4. right         — Glassmorphic CityPanel live telemetry & webcam drawer
  *   5. bottom-left   — Clickable public-data attributions pill
  */
 export class Hud {
@@ -35,6 +51,7 @@ export class Hud {
   private readonly options: HudOptions;
 
   private mode: SceneMode = 'country';
+  private citySubView: CitySubView = 'overview';
   private activeCityConfig: City3DConfig | null = null;
   private searchOpen = false;
   private weatherFxEnabled = true;
@@ -42,20 +59,24 @@ export class Hud {
   private filteredCities: RomanianCity[] = [];
   private weatherMap: ReadonlyMap<string, CityWeather> = new Map();
 
+  private cityPanel: CityPanel | null = null;
+  private multiCamWall: MultiCamWall | null = null;
+
   private brandTitleEl: HTMLSpanElement | null = null;
   private clockEl: HTMLSpanElement | null = null;
   private lodBadgeEl: HTMLSpanElement | null = null;
 
   private weatherFxBtn: HTMLButtonElement | null = null;
+  private multiCamBtn: HTMLButtonElement | null = null;
   private shareBtn: HTMLButtonElement | null = null;
-  private chunkFocusContainerEl: HTMLDivElement | null = null;
   private actionBtn: HTMLButtonElement | null = null;
   private actionIconEl: HTMLSpanElement | null = null;
   private actionLabelEl: HTMLSpanElement | null = null;
 
   private countryDockEl: HTMLDivElement | null = null;
-  private cityDockEl: HTMLElement | null = null;
-  private telemetryPillEl: HTMLDivElement | null = null;
+  private cityBottomDockEl: HTMLDivElement | null = null;
+  private citySectorsBarEl: HTMLElement | null = null;
+  private cityZonesBarEl: HTMLElement | null = null;
 
   private solarSliderEl: HTMLInputElement | null = null;
   private solarTimeEl: HTMLSpanElement | null = null;
@@ -75,10 +96,11 @@ export class Hud {
   private tooltipWeatherEl: HTMLDivElement | null = null;
 
   private sectorLayerEl: HTMLDivElement | null = null;
-  private readonly sectorEls = new Map<string, HTMLDivElement>();
+  private readonly sectorEls = new Map<string, HTMLButtonElement>();
   private transitionVeilEl: HTMLDivElement | null = null;
 
   private readonly quickCityButtons = new Map<string, HTMLButtonElement>();
+  private readonly sectorPillButtons = new Map<string, HTMLButtonElement>();
   private readonly zoneButtons = new Map<string, HTMLButtonElement>();
 
   private clockIntervalId: number | null = null;
@@ -106,6 +128,7 @@ export class Hud {
   private render(): void {
     this.root.innerHTML = '';
     this.quickCityButtons.clear();
+    this.sectorPillButtons.clear();
     this.zoneButtons.clear();
     this.sectorEls.clear();
 
@@ -114,13 +137,13 @@ export class Hud {
     veil.setAttribute('aria-hidden', 'true');
     this.transitionVeilEl = veil;
 
+    // Interactive floating OSM Sector 1–6 label buttons (3D București overview)
     const sectorLayer = document.createElement('div');
     sectorLayer.className = 'hud-sector-layer';
-    sectorLayer.setAttribute('aria-hidden', 'true');
     this.sectorLayerEl = sectorLayer;
 
     // -------------------------------------------------------------------------
-    // SLOT 1: TOP-LEFT (Brand / Breadcrumbs / Live Bucharest Clock / LOD)
+    // SLOT 1: TOP-LEFT (Brand / Live Clock / LOD)
     // -------------------------------------------------------------------------
     const slotTopLeft = document.createElement('div');
     slotTopLeft.className = 'hud-slot hud-slot-top-left';
@@ -148,11 +171,11 @@ export class Hud {
     this.brandTitleEl = title;
 
     const clockSep = document.createElement('span');
-    clockSep.className = 'hud-pill-divider hud-pill-divider--sm';
+    clockSep.className = 'hud-pill-divider hud-pill-divider--sm hud-hide-compact';
     clockSep.setAttribute('aria-hidden', 'true');
 
     const clockEl = document.createElement('span');
-    clockEl.className = 'hud-brand__clock';
+    clockEl.className = 'hud-brand__clock hud-hide-compact';
     clockEl.title = 'Live Romania Time (Europe/Bucharest)';
     this.clockEl = clockEl;
 
@@ -165,17 +188,38 @@ export class Hud {
     slotTopLeft.append(brandPill);
 
     // -------------------------------------------------------------------------
-    // SLOT 2: TOP-RIGHT (Weather FX toggle, Share Link, Sector 6, Back/Reset)
+    // SLOT 2: TOP-RIGHT (Random Teleport, Multi-Cam Wall, Weather FX, Share, Back)
     // -------------------------------------------------------------------------
     const slotTopRight = document.createElement('div');
     slotTopRight.className = 'hud-slot hud-slot-top-right';
+
+    const randomBtn = document.createElement('button');
+    randomBtn.type = 'button';
+    randomBtn.className = 'hud-pill hud-control-btn';
+    randomBtn.title = 'Fly to a random Romanian city';
+    randomBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">🎲</span><span class="hud-btn-text">Random</span>`;
+    randomBtn.addEventListener('click', () => {
+      this.multiCamWall?.close();
+      this.options.onRandomTeleport();
+    });
+
+    const multiCamBtn = document.createElement('button');
+    multiCamBtn.type = 'button';
+    multiCamBtn.className = 'hud-pill hud-control-btn';
+    multiCamBtn.title = 'Open 2×2 Click-to-Play Multi-Cam Wall';
+    multiCamBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">⊞</span><span class="hud-btn-text">Multi-Cam</span>`;
+    multiCamBtn.addEventListener('click', () => {
+      this.multiCamWall?.toggle();
+      this.syncMultiCamButton();
+    });
+    this.multiCamBtn = multiCamBtn;
 
     const weatherFxBtn = document.createElement('button');
     weatherFxBtn.type = 'button';
     weatherFxBtn.className = 'hud-pill hud-control-btn is-active';
     weatherFxBtn.setAttribute('aria-pressed', 'true');
     weatherFxBtn.title = 'Toggle LIVE 3D Weather FX above cities';
-    weatherFxBtn.innerHTML = `<span class="hud-control-btn__dot" aria-hidden="true"></span><span>Weather FX</span>`;
+    weatherFxBtn.innerHTML = `<span class="hud-control-btn__dot" aria-hidden="true"></span><span class="hud-btn-text">Weather FX</span>`;
     weatherFxBtn.addEventListener('click', () => {
       this.weatherFxEnabled = !this.weatherFxEnabled;
       this.syncWeatherFxButton();
@@ -192,10 +236,6 @@ export class Hud {
       void this.copyShareLink();
     });
     this.shareBtn = shareBtn;
-
-    const chunkContainer = document.createElement('div');
-    chunkContainer.className = 'hud-chunk-controls';
-    this.chunkFocusContainerEl = chunkContainer;
 
     const actionBtn = document.createElement('button');
     actionBtn.type = 'button';
@@ -218,8 +258,9 @@ export class Hud {
     actionBtn.append(actionIcon, actionLabel, actionKbd);
     actionBtn.addEventListener('click', () => {
       if (this.mode === 'city') {
-        this.options.onExitCity();
+        this.options.onCityBackStep(this.cityPanel?.isOpen() ?? false);
       } else {
+        this.cityPanel?.close();
         this.options.onResetOverview();
       }
     });
@@ -227,10 +268,10 @@ export class Hud {
     this.actionIconEl = actionIcon;
     this.actionLabelEl = actionLabel;
 
-    slotTopRight.append(weatherFxBtn, shareBtn, chunkContainer, actionBtn);
+    slotTopRight.append(randomBtn, multiCamBtn, weatherFxBtn, shareBtn, actionBtn);
 
     // -------------------------------------------------------------------------
-    // SLOT 3: BOTTOM-CENTER (Selected Telemetry + Solar Slider + Search/Zones)
+    // SLOT 3: BOTTOM-CENTER (Country Dock OR City Sectors + Scrollable Zones)
     // -------------------------------------------------------------------------
     const slotBottomCenter = document.createElement('div');
     slotBottomCenter.className = 'hud-slot hud-slot-bottom-center';
@@ -239,20 +280,12 @@ export class Hud {
     countryDock.className = 'hud-country-dock';
     this.countryDockEl = countryDock;
 
-    // 3A. Selected City Live Weather Telemetry Pill (appears when a city is selected)
-    const telemetryPill = document.createElement('div');
-    telemetryPill.className = 'hud-pill hud-telemetry-pill';
-    telemetryPill.setAttribute('aria-live', 'polite');
-    this.telemetryPillEl = telemetryPill;
-
-    // 3B. Search Dropdown (opens upward above the search bar)
     const dropdown = document.createElement('div');
     dropdown.className = 'hud-search-dropdown';
     dropdown.setAttribute('role', 'listbox');
     dropdown.setAttribute('aria-label', 'Romanian cities search results');
     this.searchDropdownEl = dropdown;
 
-    // 3C. Slim Solar Time Slider Pill (00:00 — 24:00 + 1-click LIVE reset)
     const solarPill = document.createElement('div');
     solarPill.className = 'hud-pill hud-solar-pill';
     solarPill.setAttribute('aria-label', 'Solar terminator time slider');
@@ -295,7 +328,6 @@ export class Hud {
 
     solarPill.append(solarPhase, solarSlider, solarTime, solarLiveBtn);
 
-    // 3D. Compact Search & Quick-Jump Pill
     const searchPill = document.createElement('div');
     searchPill.className = 'hud-pill hud-search-pill';
 
@@ -400,22 +432,45 @@ export class Hud {
     }
 
     searchPill.append(searchWrap, divider, quickRow);
-    countryDock.append(telemetryPill, dropdown, solarPill, searchPill);
+    countryDock.append(dropdown, solarPill, searchPill);
 
-    const cityDock = document.createElement('nav');
-    cityDock.className = 'hud-pill hud-city-zones-bar';
-    cityDock.setAttribute('aria-label', '3D city camera zones');
-    this.cityDockEl = cityDock;
+    // City Mode Bottom Dock: Sector 1–6 Pills + Horizontally Scrollable Camera Zones Bar
+    const cityBottomDock = document.createElement('div');
+    cityBottomDock.className = 'hud-city-dock';
+    this.cityBottomDockEl = cityBottomDock;
 
-    slotBottomCenter.append(countryDock, cityDock);
+    const citySectorsBar = document.createElement('nav');
+    citySectorsBar.className = 'hud-pill hud-city-sectors-bar';
+    citySectorsBar.setAttribute('aria-label', 'București Sectors 1 to 6');
+    this.citySectorsBarEl = citySectorsBar;
+
+    const cityZonesBar = document.createElement('nav');
+    cityZonesBar.className = 'hud-pill hud-city-zones-bar';
+    cityZonesBar.setAttribute('aria-label', '3D city camera zones');
+    this.cityZonesBarEl = cityZonesBar;
+
+    cityBottomDock.append(citySectorsBar, cityZonesBar);
+    slotBottomCenter.append(countryDock, cityBottomDock);
 
     // -------------------------------------------------------------------------
-    // SLOT 4: RIGHT (Reserved Slide-in Detail Drawer Mount for Milestone 3B-2)
+    // SLOT 4: RIGHT (Glassmorphic City Live Panel Drawer)
     // -------------------------------------------------------------------------
     const slotRight = document.createElement('aside');
     slotRight.id = 'hud-drawer-slot';
     slotRight.className = 'hud-slot hud-slot-right';
     slotRight.setAttribute('aria-label', 'City live details drawer');
+
+    this.cityPanel = new CityPanel(slotRight, {
+      onClose: () => {
+        this.cityPanel?.close();
+        if (this.mode === 'city') {
+          this.options.onCityBackStep(false);
+        } else {
+          this.options.onResetOverview();
+        }
+      },
+      onShare: () => this.copyShareLink(),
+    });
 
     // -------------------------------------------------------------------------
     // SLOT 5: BOTTOM-LEFT (Clickable Frosted-Glass Attributions Pill)
@@ -498,6 +553,12 @@ export class Hud {
       slotBottomLeft,
       tooltip,
     );
+
+    // Click-to-Play 2×2 Multi-Cam Wall modal
+    this.multiCamWall = new MultiCamWall(this.root, () => {
+      this.syncMultiCamButton();
+    });
+
     this.updateSearchResults('');
   }
 
@@ -512,7 +573,7 @@ export class Hud {
     try {
       await navigator.clipboard.writeText(window.location.href);
     } catch {
-      // Fallback if clipboard API is restricted
+      // Clipboard API fallback
     }
     if (labelEl) {
       labelEl.textContent = 'Copied ✓';
@@ -521,6 +582,12 @@ export class Hud {
         labelEl.textContent = 'Share';
       }, 1800);
     }
+  }
+
+  private syncMultiCamButton(): void {
+    const active = this.multiCamWall?.isOpen() ?? false;
+    this.multiCamBtn?.classList.toggle('is-active', active);
+    this.multiCamBtn?.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
 
   private syncWeatherFxButton(): void {
@@ -532,6 +599,28 @@ export class Hud {
     this.weatherFxBtn.title = this.isLiveSolar
       ? 'Toggle LIVE 3D Weather FX above cities'
       : '3D Weather FX appear only in LIVE solar mode — click LIVE on the slider';
+  }
+
+  private syncActionButton(): void {
+    if (!this.actionBtn || !this.actionIconEl || !this.actionLabelEl) return;
+
+    if (this.mode === 'city') {
+      const zoomedInCity = this.citySubView !== 'overview' || (this.cityPanel?.isOpen() ?? false);
+      this.actionIconEl.textContent = '←';
+      this.actionLabelEl.textContent = zoomedInCity ? 'București' : 'Back to România';
+      this.actionBtn.setAttribute(
+        'aria-label',
+        zoomedInCity ? 'Back to București Overview (ESC)' : 'Back to România (ESC)',
+      );
+      this.actionBtn.classList.add('is-visible', 'is-city-back');
+    } else {
+      const hasCity = this.cityPanel?.isOpen() ?? false;
+      this.actionIconEl.textContent = '↺';
+      this.actionLabelEl.textContent = 'Reset Overview';
+      this.actionBtn.setAttribute('aria-label', 'Reset Overview (ESC)');
+      this.actionBtn.classList.remove('is-city-back');
+      this.actionBtn.classList.toggle('is-visible', hasCity);
+    }
   }
 
   public setSolarState(solar: SolarState): void {
@@ -563,27 +652,49 @@ export class Hud {
     if (this.searchOpen && this.searchInputEl) {
       this.updateSearchResults(this.searchInputEl.value);
     }
+    const openId = this.cityPanel?.getCurrentId();
+    if (openId) {
+      const w = map.get(openId) ?? (this.mode === 'city' ? map.get('bucuresti') : undefined);
+      if (w) this.cityPanel?.updateWeather(w);
+    }
   }
 
   private populateCityControls(config: City3DConfig): void {
-    if (this.chunkFocusContainerEl) {
-      this.chunkFocusContainerEl.innerHTML = '';
-      for (const chunk of config.detailChunks) {
+    // 1. Sector 1–6 Quick-Jump Pills
+    if (this.citySectorsBarEl) {
+      this.citySectorsBarEl.innerHTML = '';
+      this.sectorPillButtons.clear();
+
+      for (const sec of config.sectors) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'hud-pill hud-chunk-btn';
-        btn.dataset.chunkId = chunk.id;
-        btn.innerHTML = `<span class="hud-chunk-btn__dot" aria-hidden="true"></span><span>${chunk.label}</span><span class="hud-badge-3d">HERO</span>`;
-        btn.title = `Fly to ${chunk.label} high-detail zone`;
+        btn.className = 'hud-city-chip hud-sector-pill';
+        if (sec.detailChunkId) btn.classList.add('is-hero');
+        btn.dataset.sectorId = sec.id;
+        btn.title = `${sec.name} · ${sec.tagline}`;
+
+        const label = document.createElement('span');
+        label.textContent = sec.name;
+        btn.append(label);
+
+        if (sec.detailChunkId) {
+          const hero = document.createElement('span');
+          hero.className = 'hud-badge-3d';
+          hero.textContent = 'HERO';
+          btn.append(hero);
+        }
+
         btn.addEventListener('click', () => {
-          this.options.onFocusDetailChunk(chunk.id);
+          this.options.onFocusSector(sec.id);
         });
-        this.chunkFocusContainerEl.append(btn);
+        this.sectorPillButtons.set(sec.id, btn);
+        this.citySectorsBarEl.append(btn);
       }
     }
 
-    if (this.cityDockEl) {
-      this.cityDockEl.innerHTML = '';
+    // 2. Horizontally Scrollable Camera Zones Bar
+    if (this.cityZonesBarEl) {
+      this.cityZonesBarEl.innerHTML = '';
       this.zoneButtons.clear();
 
       let addedDivider = false;
@@ -592,7 +703,7 @@ export class Hud {
           const div = document.createElement('span');
           div.className = 'hud-pill-divider';
           div.setAttribute('aria-hidden', 'true');
-          this.cityDockEl.append(div);
+          this.cityZonesBarEl.append(div);
           addedDivider = true;
         }
 
@@ -615,7 +726,7 @@ export class Hud {
         });
 
         this.zoneButtons.set(zone.id, btn);
-        this.cityDockEl.append(btn);
+        this.cityZonesBarEl.append(btn);
       }
     }
   }
@@ -726,9 +837,11 @@ export class Hud {
 
   public setMode(mode: SceneMode, cityConfig: City3DConfig | null): void {
     this.mode = mode;
+    this.citySubView = 'overview';
     this.activeCityConfig = cityConfig;
     this.closeSearchDropdown();
     this.updateTooltip(null);
+    this.cityPanel?.close();
 
     const isCity = mode === 'city' && cityConfig !== null;
     if (isCity && cityConfig) {
@@ -745,14 +858,11 @@ export class Hud {
     if (this.weatherFxBtn) {
       this.weatherFxBtn.classList.toggle('is-hidden', isCity);
     }
-    if (this.chunkFocusContainerEl) {
-      this.chunkFocusContainerEl.classList.toggle('is-visible', isCity);
-    }
     if (this.countryDockEl) {
       this.countryDockEl.classList.toggle('is-hidden', isCity);
     }
-    if (this.cityDockEl) {
-      this.cityDockEl.classList.toggle('is-visible', isCity);
+    if (this.cityBottomDockEl) {
+      this.cityBottomDockEl.classList.toggle('is-visible', isCity);
     }
     if (this.sectorLayerEl) {
       this.sectorLayerEl.classList.toggle('is-visible', isCity);
@@ -762,19 +872,12 @@ export class Hud {
       }
     }
 
-    if (this.actionBtn && this.actionIconEl && this.actionLabelEl) {
-      if (isCity) {
-        this.actionIconEl.textContent = '←';
-        this.actionLabelEl.textContent = 'Back to România';
-        this.actionBtn.setAttribute('aria-label', 'Back to România');
-        this.actionBtn.classList.add('is-visible', 'is-city-back');
-      } else {
-        this.actionIconEl.textContent = '↺';
-        this.actionLabelEl.textContent = 'Reset Overview';
-        this.actionBtn.setAttribute('aria-label', 'Reset Overview');
-        this.actionBtn.classList.remove('is-city-back', 'is-visible');
-      }
-    }
+    this.syncActionButton();
+  }
+
+  public setCitySubView(subView: CitySubView): void {
+    this.citySubView = subView;
+    this.syncActionButton();
   }
 
   public setTransitionVeil(opacity: number): void {
@@ -789,51 +892,86 @@ export class Hud {
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
 
-    if (this.mode === 'country' && this.actionBtn) {
-      this.actionBtn.classList.toggle('is-visible', city !== null);
-    }
-
-    if (!this.telemetryPillEl) return;
     if (!city || this.mode !== 'country') {
-      this.telemetryPillEl.classList.remove('is-visible');
-      this.telemetryPillEl.innerHTML = '';
+      this.cityPanel?.close();
+      this.syncActionButton();
       return;
     }
 
-    const clock = getBucharestNowParts();
-    if (weather) {
-      this.telemetryPillEl.innerHTML = `
-        <span class="hud-telemetry__city">${city.name}</span>
-        <span class="hud-telemetry__temp">${weather.temperatureC.toFixed(1)}°C</span>
-        <span class="hud-telemetry__cond">${weather.conditionLabel}</span>
-        <span class="hud-telemetry__sep" aria-hidden="true">·</span>
-        <span class="hud-telemetry__stat">Wind ${Math.round(weather.windSpeedKmh)} km/h</span>
-        <span class="hud-telemetry__sep" aria-hidden="true">·</span>
-        <span class="hud-telemetry__stat">RH ${weather.humidityPct}%</span>
-        <span class="hud-telemetry__sep" aria-hidden="true">·</span>
-        <span class="hud-telemetry__stat">☀ ${weather.sunrise} / ☽ ${weather.sunset}</span>
-        <span class="hud-telemetry__sep" aria-hidden="true">·</span>
-        <span class="hud-telemetry__stat">${clock.clockText} ${clock.tzLabel}</span>
-      `;
-    } else {
-      this.telemetryPillEl.innerHTML = `
-        <span class="hud-telemetry__city">${city.name}</span>
-        <span class="hud-telemetry__cond">${city.region}</span>
-        <span class="hud-telemetry__sep" aria-hidden="true">·</span>
-        <span class="hud-telemetry__stat">${city.elevationM} m</span>
-        <span class="hud-telemetry__sep" aria-hidden="true">·</span>
-        <span class="hud-telemetry__stat">${clock.clockText} ${clock.tzLabel}</span>
-      `;
-    }
-    this.telemetryPillEl.classList.add('is-visible');
+    this.cityPanel?.show({
+      id: city.id,
+      title: city.name,
+      subtitle: city.region,
+      elevationM: city.elevationM,
+      lat: city.coords.lat,
+      lon: city.coords.lon,
+      weather,
+      camera: getCameraSourceForCity(city.id, city.name),
+    });
+    this.syncActionButton();
   }
 
-  public setSelectedZone(zone: CityCameraZone | null): void {
+  public setSelectedSector(sector: CitySectorLabel | null, weather: CityWeather | undefined): void {
+    for (const [id, btn] of this.sectorPillButtons) {
+      const active = sector !== null && id === sector.id;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    if (!sector || this.mode !== 'city') {
+      if (this.citySubView === 'overview') {
+        this.cityPanel?.close();
+      }
+      this.syncActionButton();
+      return;
+    }
+
+    this.cityPanel?.show({
+      id: sector.id,
+      title: `București · ${sector.name}`,
+      subtitle: 'Municipiul București',
+      elevationM: 85,
+      lat: sector.coords.lat,
+      lon: sector.coords.lon,
+      tagline: sector.tagline,
+      weather,
+      camera: getCameraSourceForBucurestiZone(sector.name, 'București'),
+    });
+    this.syncActionButton();
+  }
+
+  public setSelectedZone(zone: CityCameraZone | null, weather: CityWeather | undefined): void {
     for (const [id, btn] of this.zoneButtons) {
       const active = zone !== null && id === zone.id;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
+
+    if (!zone || this.mode !== 'city') {
+      if (this.citySubView === 'overview') {
+        this.cityPanel?.close();
+      }
+      this.syncActionButton();
+      return;
+    }
+
+    const sectorSlug = zone.sector.toLowerCase().replace(/\s+/g, '-');
+    for (const [id, btn] of this.sectorPillButtons) {
+      btn.classList.toggle('is-active', id === sectorSlug);
+    }
+
+    this.cityPanel?.show({
+      id: zone.id,
+      title: zone.name,
+      subtitle: `București · ${zone.sector}`,
+      elevationM: 85,
+      lat: zone.coords.lat,
+      lon: zone.coords.lon,
+      tagline: zone.tagline,
+      weather,
+      camera: getCameraSourceForBucurestiZone(zone.name, zone.sector),
+    });
+    this.syncActionButton();
   }
 
   public updateCityLod(lod: CityLodHudState): void {
@@ -855,20 +993,28 @@ export class Hud {
       activeIds.add(s.id);
       let el = this.sectorEls.get(s.id);
       if (!el) {
-        el = document.createElement('div');
+        el = document.createElement('button');
+        el.type = 'button';
         el.className = 'hud-sector-tag';
         if (s.id === 'sector-6') el.classList.add('is-hero');
+        el.dataset.sectorId = s.id;
         el.textContent = s.name;
+        el.title = `Fly into ${s.name}`;
+        el.addEventListener('click', () => {
+          this.options.onFocusSector(s.id);
+        });
         this.sectorLayerEl.append(el);
         this.sectorEls.set(s.id, el);
       }
       el.style.transform = `translate3d(${s.screenX.toFixed(1)}px, ${s.screenY.toFixed(1)}px, 0) translate(-50%, -50%)`;
       el.style.opacity = s.opacity.toFixed(2);
+      el.style.pointerEvents = s.opacity > 0.12 ? 'auto' : 'none';
     }
 
     for (const [id, el] of this.sectorEls) {
       if (!activeIds.has(id)) {
         el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
       }
     }
   }
@@ -927,18 +1073,29 @@ export class Hud {
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-      if (this.searchOpen) {
-        this.closeSearchDropdown();
-        this.searchInputEl?.blur();
-        return;
-      }
-      if (this.mode === 'city') {
-        this.options.onExitCity();
-      } else {
-        this.options.onResetOverview();
-      }
+    if (event.key !== 'Escape') return;
+
+    // 1. Multi-Cam Wall takes top ESC priority
+    if (this.multiCamWall?.isOpen()) {
+      this.multiCamWall.close();
+      return;
     }
+    // 2. Search dropdown closes next
+    if (this.searchOpen) {
+      this.closeSearchDropdown();
+      this.searchInputEl?.blur();
+      return;
+    }
+    // 3. Inside 3D București: 2-Step ESC (Sector/Zone/Panel -> București Overview -> România)
+    if (this.mode === 'city') {
+      const panelOpen = this.cityPanel?.isOpen() ?? false;
+      this.cityPanel?.close();
+      this.options.onCityBackStep(panelOpen);
+      return;
+    }
+    // 4. Country view: close panel & reset overview
+    this.cityPanel?.close();
+    this.options.onResetOverview();
   }
 
   public dispose(): void {
@@ -950,9 +1107,12 @@ export class Hud {
       window.clearTimeout(this.shareResetTimeoutId);
       this.shareResetTimeoutId = null;
     }
+    this.cityPanel?.dispose();
+    this.multiCamWall?.dispose();
     window.removeEventListener('keydown', this.onKeyDownBound);
     document.removeEventListener('pointerdown', this.onDocPointerDownBound);
     this.quickCityButtons.clear();
+    this.sectorPillButtons.clear();
     this.zoneButtons.clear();
     this.sectorEls.clear();
     this.root.innerHTML = '';
