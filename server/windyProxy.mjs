@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { getLiveStreamsStatus } from './liveCheck.mjs';
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes (keeps expiring Windy URLs fresh)
 const MAX_CACHE_ENTRIES = 200;
@@ -220,6 +221,16 @@ export async function handleApiRequest(req, res, rootDir = process.cwd()) {
       windyConfigured: configured,
       timestamp: new Date().toISOString(),
     });
+    return true;
+  }
+
+  if (pathname === '/api/live-status') {
+    if (req.method && req.method !== 'GET') {
+      sendJson(res, 405, { error: 'Method Not Allowed' });
+      return true;
+    }
+    const payload = await getLiveStreamsStatus(rootDir);
+    sendJson(res, 200, payload);
     return true;
   }
 

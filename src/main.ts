@@ -2,6 +2,7 @@ import './styles.css';
 import { Stage } from './scene/Stage';
 import { Hud } from './ui/Hud';
 import { ROMANIAN_CITIES } from './data/cities';
+import { syncLiveStreamStatus } from './data/cameras';
 import { SoundEngine } from './services/audio';
 import { loadSettings, saveSettings, type AppSettings } from './services/settings';
 
@@ -77,6 +78,7 @@ function applyStageSettings(s: AppSettings): void {
   stage.setGraphicsQuality(s.graphicsQuality);
   stage.setContourIntensity(s.contourIntensity);
   stage.setWeatherFxEnabled(s.weatherFxEnabled);
+  stage.setSeismicEnabled(s.seismicEnabled);
   stage.setMoodOverride(s.moodOverride);
 }
 
@@ -110,6 +112,11 @@ hud = new Hud(hudRoot, {
     saveSettings(settings);
     stage.setWeatherFxEnabled(enabled);
   },
+  onToggleSeismic: (enabled) => {
+    settings = { ...settings, seismicEnabled: enabled };
+    saveSettings(settings);
+    stage.setSeismicEnabled(enabled);
+  },
   onToggleLive247Only: (enabled) => {
     stage.setLive247Only(enabled);
   },
@@ -136,6 +143,7 @@ hud = new Hud(hudRoot, {
 
     stage.setContourIntensity(settings.contourIntensity);
     stage.setWeatherFxEnabled(settings.weatherFxEnabled);
+    stage.setSeismicEnabled(settings.seismicEnabled);
     if (settings.graphicsQuality !== prevQuality) {
       stage.setGraphicsQuality(settings.graphicsQuality);
     }
@@ -160,6 +168,13 @@ hud = new Hud(hudRoot, {
 stage.start();
 void stage.init().then(() => {
   applyStageSettings(settings);
+});
+
+// Self-healing live status check & channel failover on boot
+void syncLiveStreamStatus().then((updated) => {
+  if (updated) {
+    hud?.refreshLiveStreams();
+  }
 });
 
 window.addEventListener('beforeunload', () => {

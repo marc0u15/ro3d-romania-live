@@ -9,7 +9,12 @@ import { RomaniaMap } from './RomaniaMap';
 import { CityBeacons } from './CityBeacons';
 import { CityScene, type ProjectedSectorLabel } from './CityScene';
 import { WeatherFX } from './WeatherFX';
+import { SeismicLayer } from './SeismicLayer';
 import { computeSolarState, type SolarState } from './SolarLight';
+import {
+  fetchRecentRomaniaEarthquakes,
+  formatSeismicTimeAgo,
+} from '../services/seismic';
 import type { MapLayer } from './MapLayer';
 import { ROMANIAN_CITIES } from '../data/cities';
 import { getCity3DConfig } from '../data/cityRegistry';
@@ -116,6 +121,9 @@ export class Stage {
 
   private cityBeacons: CityBeacons | null = null;
   private weatherFX: WeatherFX | null = null;
+  private seismicLayer: SeismicLayer | null = null;
+  private seismicLoaded = false;
+  private seismicEnabled = false;
   private weatherMap: ReadonlyMap<string, CityWeather> = new Map();
 
   private activeCityScene: CityScene | null = null;
@@ -132,6 +140,7 @@ export class Stage {
 
   private pointerHoverIndex = -1;
   private pointerHoverWindyIndex = -1;
+  private pointerHoverSeismicIndex = -1;
   private externalHoverIndex = -1;
   private pendingCityId: string | null = null;
   private selectedCityId: string | null = null;
@@ -244,6 +253,14 @@ export class Stage {
     this.weatherFX = new WeatherFX(this.cityBeacons.records, pixelRatio);
     this.scene.add(this.weatherFX.group);
     this.registerCountryLayer(this.weatherFX);
+
+    this.seismicLayer = new SeismicLayer(terrainMesh);
+    this.seismicLayer.setUserEnabled(this.seismicEnabled);
+    this.scene.add(this.seismicLayer.group);
+    this.registerCountryLayer(this.seismicLayer);
+    if (this.seismicEnabled) {
+      this.ensureSeismicLoaded();
+    }
 
     this.applySolarState(this.solarState);
 
@@ -358,6 +375,27 @@ export class Stage {
     this.weatherFX?.setUserEnabled(enabled);
   }
 
+  public setSeismicEnabled(enabled: boolean): void {
+    this.seismicEnabled = enabled;
+    this.seismicLayer?.setUserEnabled(enabled);
+    if (enabled) {
+      this.ensureSeismicLoaded();
+    } else {
+      this.pointerHoverSeismicIndex = -1;
+      this.seismicLayer?.setHovered(-1);
+    }
+  }
+
+  private ensureSeismicLoaded(): void {
+    if (this.seismicLoaded || !this.seismicLayer) return;
+    this.seismicLoaded = true;
+    void fetchRecentRomaniaEarthquakes().then((events) => {
+      if (this.isDisposed || !this.seismicLayer) return;
+      this.seismicLayer.applyEvents(events);
+      this.seismicLayer.setSolarState(this.solarState);
+    });
+  }
+
   public setLive247Only(enabled: boolean): void {
     this.live247Only = enabled;
     this.cityBeacons?.setLive247Only(enabled);
@@ -394,6 +432,7 @@ export class Stage {
     this.atmosphere.setSolarState(solar);
     this.weatherFX?.setLiveMode(solar.isLive);
     this.weatherFX?.setSolarState(solar);
+    this.seismicLayer?.setSolarState(solar);
 
     for (const cs of this.cityScenes.values()) {
       cs.setFogColor(this.sceneBgColor);
@@ -827,8 +866,10 @@ export class Stage {
   private clearHoverState(): void {
     this.pointerHoverIndex = -1;
     this.pointerHoverWindyIndex = -1;
+    this.pointerHoverSeismicIndex = -1;
     this.externalHoverIndex = -1;
     this.cityBeacons?.setHovered(-1);
+    this.seismicLayer?.setHovered(-1);
     this.activeCityScene?.setHoveredZone(-1);
     this.activeCityScene?.setHoveredWindyCam(-1);
     this.container.style.cursor = '';
@@ -889,7 +930,20 @@ export class Stage {
     this.isPointerOverCanvas = false;
     this.pointerHoverIndex = -1;
     this.pointerHoverWindyIndex = -1;
+    this.pointerHoverSeismicIndex = -1;
     this.syncHoverVisuals();
+  }
+
+  private pickSeismicIndex(): number {
+    if (this.mode !== 'country' || !this.seismicLayer?.isInteractive() || !this.seismicLayer.hitMesh) {
+      return -1;
+    }
+    this.raycaster.setFromCamera(this.pointerNdc, this.cameraController.camera);
+    const hits = this.raycaster.intersectObject(this.seismicLayer.hitMesh, false);
+    if (hits.length > 0 && hits[0].instanceId !== undefined) {
+      return hits[0].instanceId;
+    }
+    return -1;
   }
 
   private pickWindyGpsCamIndex(): number {
@@ -931,9 +985,15 @@ export class Stage {
     if (!this.isPointerOverCanvas) return;
     const nextIdx = this.pickInteractiveIndex();
     const nextWindyIdx = nextIdx < 0 ? this.pickWindyGpsCamIndex() : -1;
-    if (nextIdx !== this.pointerHoverIndex || nextWindyIdx !== this.pointerHoverWindyIndex) {
+    const nextSeismicIdx = nextIdx < 0 ? this.pickSeismicIndex() : -1;
+    if (
+      nextIdx !== this.pointerHoverIndex ||
+      nextWindyIdx !== this.pointerHoverWindyIndex ||
+      nextSeismicIdx !== this.pointerHoverSeismicIndex
+    ) {
       this.pointerHoverIndex = nextIdx;
       this.pointerHoverWindyIndex = nextWindyIdx;
+      this.pointerHoverSeismicIndex = nextSeismicIdx;
       this.syncHoverVisuals();
     }
   }
@@ -944,16 +1004,22 @@ export class Stage {
 
     if (this.mode === 'country') {
       this.cityBeacons?.setHovered(activeHover);
+      this.seismicLayer?.setHovered(this.pointerHoverSeismicIndex);
       this.activeCityScene?.setHoveredZone(-1);
       this.activeCityScene?.setHoveredWindyCam(-1);
     } else {
       this.activeCityScene?.setHoveredZone(activeHover);
       this.activeCityScene?.setHoveredWindyCam(this.pointerHoverWindyIndex);
       this.cityBeacons?.setHovered(-1);
+      this.seismicLayer?.setHovered(-1);
     }
 
     this.container.style.cursor =
-      this.pointerHoverIndex >= 0 || this.pointerHoverWindyIndex >= 0 ? 'pointer' : '';
+      this.pointerHoverIndex >= 0 ||
+      this.pointerHoverWindyIndex >= 0 ||
+      this.pointerHoverSeismicIndex >= 0
+        ? 'pointer'
+        : '';
     this.emitTooltipPosition();
   }
 
@@ -961,13 +1027,38 @@ export class Stage {
     const activeHover =
       this.pointerHoverIndex >= 0 ? this.pointerHoverIndex : this.externalHoverIndex;
     const activeWindy = this.mode === 'city' ? this.pointerHoverWindyIndex : -1;
-    if (activeHover < 0 && activeWindy < 0) {
+    const activeSeismic = this.mode === 'country' ? this.pointerHoverSeismicIndex : -1;
+    if (activeHover < 0 && activeWindy < 0 && activeSeismic < 0) {
       this.callbacks.onHoverChange?.(null);
       return;
     }
 
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
+
+    if (this.mode === 'country' && activeHover < 0 && activeSeismic >= 0 && this.seismicLayer) {
+      const sRec = this.seismicLayer.records[activeSeismic];
+      if (!sRec) return;
+      this.projectedVec.set(sRec.position.x, sRec.position.y + 0.24, sRec.position.z);
+      this.projectedVec.project(this.cameraController.camera);
+      if (this.projectedVec.z > 1) {
+        this.callbacks.onHoverChange?.(null);
+        return;
+      }
+      const ev = sRec.event;
+      this.callbacks.onHoverChange?.({
+        kind: 'country-city',
+        title: `M${ev.magnitude.toFixed(1)} · ${ev.region}`,
+        subtitle: 'EMSC Seismic Event',
+        metaLeft: `Depth ${ev.depthKm} km`,
+        metaRight: formatSeismicTimeAgo(ev.timeMs),
+        weatherLine: `${ev.lat.toFixed(2)}°N, ${ev.lon.toFixed(2)}°E · Last 14 days`,
+        badge: 'SEISMIC',
+        screenX: (this.projectedVec.x * 0.5 + 0.5) * width,
+        screenY: (-this.projectedVec.y * 0.5 + 0.5) * height,
+      });
+      return;
+    }
 
     if (this.mode === 'country' && this.cityBeacons) {
       const record = this.cityBeacons.records[activeHover];
@@ -1087,6 +1178,7 @@ export class Stage {
     if (
       this.pointerHoverIndex >= 0 ||
       this.pointerHoverWindyIndex >= 0 ||
+      this.pointerHoverSeismicIndex >= 0 ||
       this.externalHoverIndex >= 0
     ) {
       this.emitTooltipPosition();

@@ -9,6 +9,7 @@ export interface AppSettings {
   moodOverride: MoodOverride;
   graphicsQuality: GraphicsQuality;
   weatherFxEnabled: boolean;
+  seismicEnabled: boolean;
   contourIntensity: number; // 0..100
 }
 
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   moodOverride: 'auto',
   graphicsQuality: 'auto',
   weatherFxEnabled: true,
+  seismicEnabled: false,
   contourIntensity: 75,
 };
 
@@ -64,6 +66,10 @@ export function loadSettings(): AppSettings {
         typeof parsed.weatherFxEnabled === 'boolean'
           ? parsed.weatherFxEnabled
           : DEFAULT_SETTINGS.weatherFxEnabled,
+      seismicEnabled:
+        typeof parsed.seismicEnabled === 'boolean'
+          ? parsed.seismicEnabled
+          : DEFAULT_SETTINGS.seismicEnabled,
       contourIntensity:
         typeof parsed.contourIntensity === 'number' && Number.isFinite(parsed.contourIntensity)
           ? Math.max(0, Math.min(100, Math.round(parsed.contourIntensity)))

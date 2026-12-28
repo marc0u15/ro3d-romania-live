@@ -1,6 +1,7 @@
 import type { RomanianCity } from '../data/types';
 
 export type WeatherCategory = 'clear' | 'cloudy' | 'fog' | 'rain' | 'snow';
+export type AqiTone = 'good' | 'fair' | 'moderate' | 'poor';
 
 export interface CityWeather {
   cityId: string;
@@ -14,6 +15,10 @@ export interface CityWeather {
   isDay: boolean;
   sunrise: string;
   sunset: string;
+  europeanAqi?: number;
+  pm25?: number;
+  aqiLabel?: string;
+  aqiTone?: AqiTone;
   fetchedAtMs: number;
 }
 
@@ -45,14 +50,24 @@ interface OpenMeteoEntry {
   };
 }
 
+interface OpenMeteoAqiEntry {
+  current?: {
+    european_aqi?: number;
+    pm2_5?: number;
+  };
+}
+
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10-minute in-memory cache
 const weatherCache = new Map<string, CityWeather>();
 let cacheExpiresAtMs = 0;
 let inFlightFetch: Promise<Map<string, CityWeather>> | null = null;
 
-export function decodeWmoCode(code: number): { label: string; category: WeatherCategory } {
-  if (code === 0) return { label: 'Clear Sky', category: 'clear' };
-  if (code === 1) return { label: 'Mainly Clear', category: 'clear' };
+export function decodeWmoCode(
+  code: number,
+  isDay = true,
+): { label: string; category: WeatherCategory } {
+  if (code === 0) return { label: isDay ? 'Clear Sky' : 'Clear Night', category: 'clear' };
+  if (code === 1) return { label: isDay ? 'Mainly Clear' : 'Mostly Clear', category: 'clear' };
   if (code === 2) return { label: 'Partly Cloudy', category: 'cloudy' };
   if (code === 3) return { label: 'Overcast', category: 'cloudy' };
   if (code === 45 || code === 48) return { label: 'Fog / Mist', category: 'fog' };
@@ -60,9 +75,16 @@ export function decodeWmoCode(code: number): { label: string; category: WeatherC
   if (code >= 61 && code <= 67) return { label: 'Rain', category: 'rain' };
   if (code >= 71 && code <= 77) return { label: 'Snowfall', category: 'snow' };
   if (code >= 80 && code <= 82) return { label: 'Rain Showers', category: 'rain' };
-  if (code === 85 || code === 86) return { label: 'Snow Showers', category: 'snow' };
+  if (code >= 85 && code <= 86) return { label: 'Snow Showers', category: 'snow' };
   if (code >= 95 && code <= 99) return { label: 'Thunderstorm', category: 'rain' };
   return { label: 'Cloudy', category: 'cloudy' };
+}
+
+export function classifyEuropeanAqi(aqi: number): { label: string; tone: AqiTone } {
+  if (aqi <= 20) return { label: 'Good', tone: 'good' };
+  if (aqi <= 40) return { label: 'Fair', tone: 'fair' };
+  if (aqi <= 60) return { label: 'Moderate', tone: 'moderate' };
+  return { label: 'Poor', tone: 'poor' };
 }
 
 function extractTimeHHMM(isoString: string | undefined): string {
@@ -74,9 +96,23 @@ function extractTimeHHMM(isoString: string | undefined): string {
   return '--:--';
 }
 
+async function fetchJsonWithTimeout(url: string, timeoutMs = 9000): Promise<unknown | null> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 /**
- * Fetches live Open-Meteo weather for all 26 Romanian cities in ONE batched request,
- * cached in memory for 10 minutes. Degrades gracefully with 0 uncaught errors if offline.
+ * Fetches live Open-Meteo Forecast + Air Quality (`european_aqi`, `pm2_5`) for all 26 Romanian cities
+ * in parallel batched requests, cached in memory for 10 minutes. Degrades gracefully if offline.
  */
 export async function fetchAllCitiesWeather(
   cities: readonly RomanianCity[],
@@ -93,31 +129,33 @@ export async function fetchAllCitiesWeather(
     try {
       const lats = cities.map((c) => c.coords.lat.toFixed(4)).join(',');
       const lons = cities.map((c) => c.coords.lon.toFixed(4)).join(',');
-      const url =
+
+      const forecastUrl =
         `https://api.open-meteo.com/v1/forecast` +
         `?latitude=${lats}&longitude=${lons}` +
         `&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day` +
         `&daily=sunrise,sunset&forecast_days=1&timezone=Europe%2FBucharest`;
 
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 9000);
+      const aqiUrl =
+        `https://air-quality-api.open-meteo.com/v1/air-quality` +
+        `?latitude=${lats}&longitude=${lons}` +
+        `&current=european_aqi,pm2_5&timezone=Europe%2FBucharest`;
 
-      let response: Response;
-      try {
-        response = await fetch(url, { signal: controller.signal });
-      } finally {
-        window.clearTimeout(timeout);
-      }
+      const [rawForecast, rawAqi] = await Promise.all([
+        fetchJsonWithTimeout(forecastUrl, 9000),
+        fetchJsonWithTimeout(aqiUrl, 9000),
+      ]);
 
-      if (!response.ok) {
-        return weatherCache;
-      }
+      const entries: OpenMeteoEntry[] = Array.isArray(rawForecast)
+        ? (rawForecast as OpenMeteoEntry[])
+        : rawForecast && typeof rawForecast === 'object'
+          ? [rawForecast as OpenMeteoEntry]
+          : [];
 
-      const raw: unknown = await response.json();
-      const entries: OpenMeteoEntry[] = Array.isArray(raw)
-        ? (raw as OpenMeteoEntry[])
-        : raw && typeof raw === 'object'
-          ? [raw as OpenMeteoEntry]
+      const aqiEntries: OpenMeteoAqiEntry[] = Array.isArray(rawAqi)
+        ? (rawAqi as OpenMeteoAqiEntry[])
+        : rawAqi && typeof rawAqi === 'object'
+          ? [rawAqi as OpenMeteoAqiEntry]
           : [];
 
       const fetchedAtMs = Date.now();
@@ -126,8 +164,17 @@ export async function fetchAllCitiesWeather(
         const cur = entry.current;
         if (!cur || typeof cur.temperature_2m !== 'number') continue;
 
+        const isDay = cur.is_day === 1;
         const code = typeof cur.weather_code === 'number' ? cur.weather_code : 0;
-        const decoded = decodeWmoCode(code);
+        const decoded = decodeWmoCode(code, isDay);
+
+        const aqiCur = aqiEntries[i]?.current;
+        const rawEaqi = typeof aqiCur?.european_aqi === 'number' ? Math.round(aqiCur.european_aqi) : undefined;
+        const rawPm25 =
+          typeof aqiCur?.pm2_5 === 'number'
+            ? Math.round(aqiCur.pm2_5 * 10) / 10
+            : undefined;
+        const aqiClass = rawEaqi !== undefined ? classifyEuropeanAqi(rawEaqi) : undefined;
 
         weatherCache.set(cities[i].id, {
           cityId: cities[i].id,
@@ -144,9 +191,13 @@ export async function fetchAllCitiesWeather(
           weatherCode: code,
           conditionLabel: decoded.label,
           category: decoded.category,
-          isDay: cur.is_day === 1,
+          isDay,
           sunrise: extractTimeHHMM(entry.daily?.sunrise?.[0]),
           sunset: extractTimeHHMM(entry.daily?.sunset?.[0]),
+          europeanAqi: rawEaqi,
+          pm25: rawPm25,
+          aqiLabel: aqiClass?.label,
+          aqiTone: aqiClass?.tone,
           fetchedAtMs,
         });
       }
@@ -156,7 +207,6 @@ export async function fetchAllCitiesWeather(
       }
       return weatherCache;
     } catch {
-      // Graceful offline/throttled degradation — zero uncaught errors
       return weatherCache;
     } finally {
       inFlightFetch = null;

@@ -1,8 +1,6 @@
 import { normalizeSearchText } from '../data/cities';
 import {
-  LIVE_247_CITY_IDS,
-  getCameraSourceForBucurestiZone,
-  getCameraSourceForCity,
+  getLive247CityIds,
   getVerifiedLiveStreamsForBucurestiSector,
   getVerifiedLiveStreamsForBucurestiZone,
   getVerifiedLiveStreamsForCity,
@@ -42,6 +40,7 @@ export interface HudOptions {
   onSolarHourInput: (hour: number) => void;
   onResetLiveSolar: () => void;
   onToggleWeatherFx: (enabled: boolean) => void;
+  onToggleSeismic: (enabled: boolean) => void;
   onToggleLive247Only: (enabled: boolean) => void;
   onEnterBucuresti3D: () => void;
   onToggleMute: () => void;
@@ -69,6 +68,7 @@ export class Hud {
   private activeCityConfig: City3DConfig | null = null;
   private searchOpen = false;
   private weatherFxEnabled = true;
+  private seismicEnabled = false;
   private live247Only = false;
   private isLiveSolar = true;
   private filteredCities: RomanianCity[] = [];
@@ -87,6 +87,7 @@ export class Hud {
   private quickRowEl: HTMLElement | null = null;
 
   private weatherFxBtn: HTMLButtonElement | null = null;
+  private seismicBtn: HTMLButtonElement | null = null;
   private multiCamBtn: HTMLButtonElement | null = null;
   private shareBtn: HTMLButtonElement | null = null;
   private muteBtn: HTMLButtonElement | null = null;
@@ -137,6 +138,7 @@ export class Hud {
     this.options = options;
     this.currentSettings = { ...options.initialSettings };
     this.weatherFxEnabled = options.initialSettings.weatherFxEnabled;
+    this.seismicEnabled = options.initialSettings.seismicEnabled;
     this.filteredCities = [...options.cities];
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
@@ -211,12 +213,13 @@ export class Hud {
 
     brandPill.append(dot, code, sep, title, clockSep, clockEl, lodBadge);
 
+    const liveCount = getLive247CityIds().size;
     const liveFilterBtn = document.createElement('button');
     liveFilterBtn.type = 'button';
     liveFilterBtn.className = 'hud-pill hud-control-btn hud-live-filter-btn';
     liveFilterBtn.setAttribute('aria-pressed', 'false');
-    liveFilterBtn.title = `Highlight only cities with real-time 24/7 live video streams (${LIVE_247_CITY_IDS.size} cities)`;
-    liveFilterBtn.innerHTML = `<span class="hud-live-filter__dot" aria-hidden="true"></span><span>Live 24/7 Only</span><span class="hud-live-filter__count">${LIVE_247_CITY_IDS.size}</span>`;
+    liveFilterBtn.title = `Highlight only cities with real-time 24/7 live video streams (${liveCount} cities)`;
+    liveFilterBtn.innerHTML = `<span class="hud-live-filter__dot" aria-hidden="true"></span><span>Live 24/7 Only</span><span class="hud-live-filter__count">${liveCount}</span>`;
     liveFilterBtn.addEventListener('click', () => {
       this.options.onSelectTap();
       this.live247Only = !this.live247Only;
@@ -280,6 +283,22 @@ export class Hud {
       this.options.onToggleWeatherFx(this.weatherFxEnabled);
     });
     this.weatherFxBtn = weatherFxBtn;
+
+    const seismicBtn = document.createElement('button');
+    seismicBtn.type = 'button';
+    seismicBtn.className = 'hud-pill hud-control-btn';
+    seismicBtn.setAttribute('aria-pressed', 'false');
+    seismicBtn.title = 'Toggle EMSC Romania & Vrancea Seismic Activity (last 14 days, M ≥ 2.0)';
+    seismicBtn.innerHTML = `<span class="hud-control-btn__dot" aria-hidden="true"></span><span class="hud-btn-text">Seismic</span>`;
+    seismicBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.seismicEnabled = !this.seismicEnabled;
+      this.currentSettings = { ...this.currentSettings, seismicEnabled: this.seismicEnabled };
+      this.settingsPopover?.syncExternalSettings(this.currentSettings);
+      this.syncSeismicButton();
+      this.options.onToggleSeismic(this.seismicEnabled);
+    });
+    this.seismicBtn = seismicBtn;
 
     const shareBtn = document.createElement('button');
     shareBtn.type = 'button';
@@ -368,6 +387,7 @@ export class Hud {
       randomBtn,
       multiCamBtn,
       weatherFxBtn,
+      seismicBtn,
       shareBtn,
       muteBtn,
       settingsBtn,
@@ -562,6 +582,8 @@ export class Hud {
       <a class="hud-attr-link" href="https://open-meteo.com" target="_blank" rel="noopener noreferrer">Open-Meteo</a>
       <span class="hud-attr-sep" aria-hidden="true">·</span>
       <a class="hud-attr-link" href="https://www.windy.com" target="_blank" rel="noopener noreferrer">Windy.com</a>
+      <span class="hud-attr-sep" aria-hidden="true">·</span>
+      <a class="hud-attr-link" href="https://www.seismicportal.eu" target="_blank" rel="noopener noreferrer">EMSC SeismicPortal</a>
     `;
     slotBottomLeft.append(attrPill);
 
@@ -637,8 +659,10 @@ export class Hud {
       onChange: (next) => {
         this.currentSettings = { ...next };
         this.weatherFxEnabled = next.weatherFxEnabled;
+        this.seismicEnabled = next.seismicEnabled;
         this.syncMuteButton();
         this.syncWeatherFxButton();
+        this.syncSeismicButton();
         this.options.onSettingsChange(next);
       },
       onClose: () => {
@@ -653,6 +677,7 @@ export class Hud {
 
     this.syncMuteButton();
     this.syncWeatherFxButton();
+    this.syncSeismicButton();
     this.updateSearchResults('');
   }
 
@@ -680,12 +705,32 @@ export class Hud {
 
   private syncLiveFilterButton(): void {
     if (!this.liveFilterBtn) return;
+    const liveCount = getLive247CityIds().size;
     this.liveFilterBtn.classList.toggle('is-active', this.live247Only);
     this.liveFilterBtn.setAttribute('aria-pressed', this.live247Only ? 'true' : 'false');
+    this.liveFilterBtn.title = `Highlight only cities with real-time 24/7 live video streams (${liveCount} cities)`;
+    const countEl = this.liveFilterBtn.querySelector('.hud-live-filter__count');
+    if (countEl) countEl.textContent = String(liveCount);
     if (this.searchInputEl) {
       this.searchInputEl.placeholder = this.live247Only
-        ? `Search ${LIVE_247_CITY_IDS.size} live 24/7 cities...`
+        ? `Search ${liveCount} live 24/7 cities...`
         : `Search ${this.options.cities.length} cities...`;
+    }
+  }
+
+  public refreshLiveStreams(): void {
+    this.syncLiveFilterButton();
+    this.renderQuickCityChips();
+    this.updateSearchResults(this.searchInputEl?.value ?? '');
+
+    const openId = this.cityPanel?.getCurrentId();
+    if (!openId) return;
+    if (this.mode === 'country') {
+      this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForCity(openId));
+    } else if (/^sector-[1-6]$/.test(openId)) {
+      this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForBucurestiSector(openId));
+    } else if (!openId.startsWith('windy-')) {
+      this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForBucurestiZone(openId));
     }
   }
 
@@ -775,12 +820,20 @@ export class Hud {
     this.muteBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">${muted ? '🔇' : '🔊'}</span>`;
   }
 
+  private syncSeismicButton(): void {
+    if (!this.seismicBtn) return;
+    this.seismicBtn.classList.toggle('is-active', this.seismicEnabled);
+    this.seismicBtn.setAttribute('aria-pressed', this.seismicEnabled ? 'true' : 'false');
+  }
+
   public syncSettings(next: AppSettings): void {
     this.currentSettings = { ...next };
     this.weatherFxEnabled = next.weatherFxEnabled;
+    this.seismicEnabled = next.seismicEnabled;
     this.settingsPopover?.syncExternalSettings(next);
     this.syncMuteButton();
     this.syncWeatherFxButton();
+    this.syncSeismicButton();
   }
 
   private syncWeatherFxButton(): void {
@@ -1061,6 +1114,9 @@ export class Hud {
     if (this.weatherFxBtn) {
       this.weatherFxBtn.classList.toggle('is-hidden', isCity);
     }
+    if (this.seismicBtn) {
+      this.seismicBtn.classList.toggle('is-hidden', isCity);
+    }
     if (this.liveFilterBtn) {
       this.liveFilterBtn.classList.toggle('is-hidden', isCity);
     }
@@ -1116,7 +1172,6 @@ export class Hud {
       weather,
       liveStreams: getVerifiedLiveStreamsForCity(city.id),
       enter3DCityAction: city.has3DCity ? () => this.options.onEnterBucuresti3D() : undefined,
-      camera: getCameraSourceForCity(city.id, city.name),
     });
     this.syncActionButton();
   }
@@ -1149,7 +1204,6 @@ export class Hud {
       weather,
       liveStreams: getVerifiedLiveStreamsForBucurestiSector(sector.id),
       jumpToBucurestiLiveAction: () => this.options.onSelectZone('calea-victoriei'),
-      camera: getCameraSourceForBucurestiZone(sector.name, 'București'),
     });
     this.syncActionButton();
   }
@@ -1190,7 +1244,6 @@ export class Hud {
         zone.id !== 'calea-victoriei'
           ? () => this.options.onSelectZone('calea-victoriei')
           : undefined,
-      camera: getCameraSourceForBucurestiZone(zone.name, zone.sector),
     });
     this.syncActionButton();
   }
@@ -1216,7 +1269,6 @@ export class Hud {
       weather,
       liveStreams: [],
       pinnedWindyCam: cam,
-      camera: getCameraSourceForBucurestiZone(cam.title, 'București'),
     });
     this.syncActionButton();
   }

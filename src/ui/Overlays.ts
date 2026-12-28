@@ -21,6 +21,7 @@ export class SettingsPopover {
   private sfxToggleBtn: HTMLButtonElement | null = null;
   private ambientToggleBtn: HTMLButtonElement | null = null;
   private weatherToggleBtn: HTMLButtonElement | null = null;
+  private seismicToggleBtn: HTMLButtonElement | null = null;
   private contourInputEl: HTMLInputElement | null = null;
   private contourValueEl: HTMLSpanElement | null = null;
   private readonly moodButtons = new Map<MoodOverride, HTMLButtonElement>();
@@ -231,6 +232,14 @@ export class SettingsPopover {
       });
     });
 
+    const seismicRow = this.createToggleRow('Seismic Layer (EMSC)', 'Recent Romania M ≥ 2.0 quakes', (btn) => {
+      this.seismicToggleBtn = btn;
+      btn.addEventListener('click', () => {
+        this.callbacks.onSelectTap?.();
+        this.emitUpdate({ seismicEnabled: !this.settings.seismicEnabled });
+      });
+    });
+
     const contourRow = document.createElement('div');
     contourRow.className = 'settings-slider-row';
     const contourTop = document.createElement('div');
@@ -258,7 +267,7 @@ export class SettingsPopover {
     this.contourInputEl = contourInput;
     contourRow.append(contourTop, contourInput);
 
-    overlaySec.append(overlayLabel, weatherRow, contourRow);
+    overlaySec.append(overlayLabel, weatherRow, seismicRow, contourRow);
 
     this.panelEl.append(header, audioSec, moodSec, gfxSec, overlaySec);
     this.syncControls();
@@ -304,6 +313,7 @@ export class SettingsPopover {
     this.syncSwitch(this.sfxToggleBtn, this.settings.sfxEnabled);
     this.syncSwitch(this.ambientToggleBtn, this.settings.ambientEnabled);
     this.syncSwitch(this.weatherToggleBtn, this.settings.weatherFxEnabled);
+    this.syncSwitch(this.seismicToggleBtn, this.settings.seismicEnabled);
 
     if (this.contourInputEl) this.contourInputEl.value = String(this.settings.contourIntensity);
     if (this.contourValueEl) this.contourValueEl.textContent = `${this.settings.contourIntensity}%`;
@@ -435,7 +445,11 @@ export class AboutModal {
           </li>
           <li>
             <a href="https://www.windy.com" target="_blank" rel="noopener noreferrer">Webcams by Windy.com ↗</a>
-            <span>Live panoramic snapshots &amp; 24h / 30d time-lapse streams</span>
+            <span>Panoramic snapshots &amp; 24h / 30d time-lapse streams</span>
+          </li>
+          <li>
+            <a href="https://www.seismicportal.eu" target="_blank" rel="noopener noreferrer">EMSC SeismicPortal ↗</a>
+            <span>Recent Romanian &amp; Vrancea seismic events (FDSN API)</span>
           </li>
         </ul>
       </div>

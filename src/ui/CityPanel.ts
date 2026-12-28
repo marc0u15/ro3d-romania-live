@@ -1,8 +1,7 @@
 import {
-  MULTI_CAM_WALL_STREAMS,
+  getMultiCamWallStreams,
   getYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
-  type CityCamSource,
   type VerifiedYouTubeCam,
 } from '../data/cameras';
 import { getBucharestNowParts, type CityWeather } from '../services/weather';
@@ -26,7 +25,7 @@ export interface CityPanelData {
   searchRadiusKm: number;
   tagline?: string;
   weather?: CityWeather;
-  /** Verified 24/7 YouTube live video streams that genuinely film this exact location */
+  /** Verified currently LIVE 24/7 YouTube video streams that genuinely film this exact location */
   liveStreams: readonly VerifiedYouTubeCam[];
   /** Optional pre-loaded single Windy GPS cam (when user clicks a real-GPS camera pin inside 3D București) */
   pinnedWindyCam?: WindyWebcam;
@@ -34,7 +33,6 @@ export interface CityPanelData {
   enter3DCityAction?: () => void;
   /** Optional shortcut inside București landmark cards to jump to a verified nearby București live cam */
   jumpToBucurestiLiveAction?: () => void;
-  camera: CityCamSource;
 }
 
 export interface CityPanelCallbacks {
@@ -46,22 +44,28 @@ export interface CityPanelCallbacks {
 type WindyTabMode = 'live' | 'snapshot' | 'day' | 'month';
 type ActiveSourceMode = 'youtube-live' | 'windy';
 
+function parseHHMMToHours(hhmm: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return null;
+  return Number.parseInt(m[1], 10) + Number.parseInt(m[2], 10) / 60;
+}
+
 /**
- * Right-slot glassmorphic slide-in City / Landmark Live Panel.
+ * Right-slot editorial glassmorphic slide-in City / Landmark Live Panel.
  *
- * Strict Honesty Rules:
- *  - `● LIVE 24/7` badge ONLY for real continuous video streams (verified YouTube Live or Windy `player.live`).
- *  - Windy snapshot / timelapse cameras are ALWAYS labeled `PHOTO · WINDY` or `⏱ 24h TIME-LAPSE` / `⏱ 30d TIME-LAPSE`.
- *  - Inside 3D București landmarks, Windy search is strictly capped at `1.2 km`; if no real cam exists
- *    within 1.2 km, renders a sleek editorial Landmark & Live Weather Card — NEVER showing a distant cam.
- *  - Header title & badge strictly match the currently active source (zero cross-source leakage).
- *  - ZERO HUD overlays on top of any active iframe.
+ * Design Principles:
+ *  - Modern Apple-Weather / Claude-editorial Weather + Air Quality (AQI) + Visual Daylight bar.
+ *  - `● LIVE 24/7` badge ONLY for verified active continuous video streams (zero 12h VODs!).
+ *  - Zero ugly `"Open Official Cam ↗"` external-portal clutter: when no 24/7 live stream exists,
+ *    renders a serene minimal status pill (`No 24/7 camera live right now`) + an optional
+ *    `⏱ 24h Time-Lapse (Windy)` pill ONLY when a Windy cam exists within strict radius (1.2 km / 25 km).
+ *  - ZERO HUD overlays on top of active iframes.
  */
 export class CityPanel {
   private readonly mount: HTMLElement;
   private readonly callbacks: CityPanelCallbacks;
-  private cardEl: HTMLElement | null = null;
   private mediaSectionEl: HTMLDivElement | null = null;
+  private weatherSectionEl: HTMLDivElement | null = null;
   private currentData: CityPanelData | null = null;
   private open = false;
 
@@ -76,6 +80,8 @@ export class CityPanel {
   private windyFetchedAtMs = 0;
   private selectedWindyIdx = 0;
   private activeWindyTab: WindyTabMode = 'snapshot';
+  /** When no 24/7 live video exists, Windy Time-Lapse stays tucked behind a clean optional pill until clicked */
+  private windyExpanded = false;
 
   constructor(mount: HTMLElement, callbacks: CityPanelCallbacks) {
     this.mount = mount;
@@ -102,6 +108,7 @@ export class CityPanel {
       this.windyFetchedAtMs = Date.now();
       this.activeSourceMode = 'windy';
       this.activeWindyTab = data.pinnedWindyCam.livePlayerUrl ? 'live' : 'snapshot';
+      this.windyExpanded = true;
       this.renderShell(data);
       this.renderMediaView();
       return;
@@ -110,24 +117,43 @@ export class CityPanel {
     this.windyCams = [];
     this.activeSourceMode = data.liveStreams.length > 0 ? 'youtube-live' : 'windy';
     this.activeWindyTab = 'snapshot';
+    this.windyExpanded = false;
 
     this.renderShell(data);
 
     if (data.liveStreams.length > 0) {
-      // Render verified 24/7 live video immediately (zero wait!), then enrich quietly with nearby Windy cams
       this.renderMediaView();
-      void this.fetchWindyBackground(data);
+      void this.fetchWindyNearby(data, true);
     } else {
-      void this.loadWindyOrLandmarkFallback(data);
+      // Immediately show clean serene status so weather + AQI shines with zero loading flicker
+      this.renderMinimalNoLiveBar(data, true);
+      void this.fetchWindyNearby(data, false);
     }
   }
 
   public updateWeather(weather: CityWeather | undefined): void {
     if (!this.open || !this.currentData) return;
     this.currentData = { ...this.currentData, weather };
-    const grid = this.cardEl?.querySelector('.city-panel__telemetry-grid');
-    if (grid) {
-      grid.innerHTML = this.renderTelemetryHtml(weather);
+    if (this.weatherSectionEl) {
+      this.weatherSectionEl.innerHTML = this.renderEditorialWeatherHtml(weather);
+    }
+  }
+
+  public refreshLiveStreams(liveStreams: readonly VerifiedYouTubeCam[]): void {
+    if (!this.open || !this.currentData || this.currentData.pinnedWindyCam) return;
+    const prevIds = this.currentData.liveStreams.map((s) => s.videoId).join(',');
+    const nextIds = liveStreams.map((s) => s.videoId).join(',');
+    if (prevIds === nextIds) return;
+
+    this.currentData = { ...this.currentData, liveStreams };
+    this.selectedLiveIdx = 0;
+    if (liveStreams.length > 0) {
+      this.activeSourceMode = 'youtube-live';
+      this.renderMediaView();
+    } else {
+      this.activeSourceMode = 'windy';
+      this.windyExpanded = false;
+      this.renderMinimalNoLiveBar(this.currentData, false);
     }
   }
 
@@ -138,8 +164,8 @@ export class CityPanel {
     this.windyCams = [];
     this.mount.classList.remove('is-open');
     this.mount.innerHTML = '';
-    this.cardEl = null;
     this.mediaSectionEl = null;
+    this.weatherSectionEl = null;
   }
 
   private cancelPendingMedia(): void {
@@ -163,7 +189,7 @@ export class CityPanel {
 
     const card = document.createElement('section');
     card.className = 'city-panel';
-    card.setAttribute('aria-label', `${data.title} live telemetry and camera`);
+    card.setAttribute('aria-label', `${data.title} live weather and camera`);
 
     // 1. Header (strictly outside media frame)
     const header = document.createElement('div');
@@ -216,6 +242,7 @@ export class CityPanel {
 
     actions.append(shareBtn, closeBtn);
     header.append(titleGroup, actions);
+    card.append(header);
 
     // Optional CTA to enter 3D București when opened from Country view
     if (data.enter3DCityAction) {
@@ -227,50 +254,33 @@ export class CityPanel {
         this.callbacks.onSelectTap?.();
         data.enter3DCityAction?.();
       });
-      card.append(header, enterBtn);
-    } else {
-      card.append(header);
+      card.append(enterBtn);
     }
 
-    // 2. Media Section
+    // 2. Modern Editorial Weather + AQI + Daylight Progress Section
+    const weatherSection = document.createElement('div');
+    weatherSection.className = 'city-panel__weather';
+    weatherSection.innerHTML = this.renderEditorialWeatherHtml(data.weather);
+    this.weatherSectionEl = weatherSection;
+
+    // 3. Camera Section (Live 24/7 Video OR minimal status badge + optional Windy Time-Lapse pill)
     const mediaSection = document.createElement('div');
     mediaSection.className = 'city-panel__media';
-    if (data.liveStreams.length === 0 && !data.pinnedWindyCam) {
-      mediaSection.innerHTML = `
-        <div class="city-panel__media-head">
-          <span class="city-panel__honest-tag">CHECKING CAMS</span>
-          <span class="city-panel__media-title">Searching within ${data.searchRadiusKm} km…</span>
-        </div>
-        <div class="city-panel__media-skeleton" aria-hidden="true"></div>
-      `;
-    }
     this.mediaSectionEl = mediaSection;
 
-    // 3. Live Open-Meteo Telemetry Grid
-    const telemetrySection = document.createElement('div');
-    telemetrySection.className = 'city-panel__telemetry';
+    // Put Media above Weather when an active video stream or pinned GPS cam is present;
+    // put Weather hero FIRST when no 24/7 live camera is active so the editorial weather shines!
+    if (data.liveStreams.length > 0 || data.pinnedWindyCam) {
+      card.append(mediaSection, weatherSection);
+    } else {
+      card.append(weatherSection, mediaSection);
+    }
 
-    const clock = getBucharestNowParts();
-    const teleHead = document.createElement('div');
-    teleHead.className = 'city-panel__section-head';
-    teleHead.innerHTML = `
-      <span>LIVE WEATHER · OPEN-METEO</span>
-      <span class="city-panel__clock">${clock.clockText} ${clock.tzLabel}</span>
-    `;
-
-    const teleGrid = document.createElement('div');
-    teleGrid.className = 'city-panel__telemetry-grid';
-    teleGrid.innerHTML = this.renderTelemetryHtml(data.weather);
-
-    telemetrySection.append(teleHead, teleGrid);
-
-    card.append(mediaSection, telemetrySection);
     this.mount.append(card);
     this.mount.classList.add('is-open');
-    this.cardEl = card;
   }
 
-  private async fetchWindyBackground(data: CityPanelData): Promise<void> {
+  private async fetchWindyNearby(data: CityPanelData, hasLiveStreams: boolean): Promise<void> {
     const seq = ++this.requestSeq;
     const controller = new AbortController();
     this.fetchController = controller;
@@ -282,41 +292,106 @@ export class CityPanel {
       controller.signal,
     );
     if (!this.open || seq !== this.requestSeq) return;
-    if (result.cams.length > 0) {
-      this.windyCams = result.cams;
-      this.windyFetchedAtMs = result.fetchedAtMs;
-      // Add optional Windy timelapse switcher without interrupting the playing 24/7 YouTube iframe!
-      this.appendSourceSwitcherIfMissing();
+
+    this.windyCams = result.cams;
+    this.windyFetchedAtMs = result.fetchedAtMs;
+
+    if (hasLiveStreams) {
+      if (this.windyCams.length > 0) {
+        this.appendSourceSwitcherIfMissing();
+      }
+    } else {
+      // Keep the serene minimal status bar, now adding the clean optional Windy Time-Lapse pill if found
+      this.renderMinimalNoLiveBar(data, false);
     }
   }
 
-  private async loadWindyOrLandmarkFallback(data: CityPanelData): Promise<void> {
-    const seq = ++this.requestSeq;
-    const controller = new AbortController();
-    this.fetchController = controller;
+  /**
+   * Minimal, calm editorial camera bar when NO 24/7 live video stream is active.
+   * ZERO dead 12h VODs, ZERO ugly external-portal link boxes.
+   */
+  private renderMinimalNoLiveBar(data: CityPanelData, isCheckingWindy: boolean): void {
+    const container = this.mediaSectionEl;
+    if (!container) return;
+    this.clearSnapshotRefresh();
+    container.innerHTML = '';
 
-    const result = await fetchNearbyWindyWebcams(
-      data.lat,
-      data.lon,
-      data.searchRadiusKm,
-      controller.signal,
-    );
-    if (!this.open || seq !== this.requestSeq || !this.mediaSectionEl) return;
+    if (this.windyExpanded && this.windyCams.length > 0) {
+      const collapseBar = document.createElement('div');
+      collapseBar.className = 'city-panel__quiet-row';
 
-    if (result.cams.length > 0) {
-      this.windyCams = result.cams;
-      this.windyFetchedAtMs = result.fetchedAtMs;
-      this.selectedWindyIdx = 0;
-      this.activeSourceMode = 'windy';
-      this.activeWindyTab = result.cams[0].livePlayerUrl ? 'live' : 'snapshot';
-      this.renderMediaView();
+      const statusPill = document.createElement('span');
+      statusPill.className = 'city-panel__quiet-badge';
+      statusPill.textContent = 'No 24/7 live stream · Showing Windy Time-Lapse';
+
+      const hideBtn = document.createElement('button');
+      hideBtn.type = 'button';
+      hideBtn.className = 'city-panel__lapse-pill is-active';
+      hideBtn.textContent = 'Hide';
+      hideBtn.addEventListener('click', () => {
+        this.callbacks.onSelectTap?.();
+        this.windyExpanded = false;
+        this.renderMinimalNoLiveBar(data, false);
+      });
+
+      collapseBar.append(statusPill, hideBtn);
+      container.append(collapseBar);
+      this.renderWindyContent(container);
       return;
     }
 
-    this.renderHonestNoCamCard(data);
+    const bar = document.createElement('div');
+    bar.className = 'city-panel__quiet-card';
+
+    if (data.tagline && (data.kind === 'landmark' || data.kind === 'sector')) {
+      const tagNote = document.createElement('div');
+      tagNote.className = 'city-panel__landmark-tagline';
+      tagNote.textContent = data.tagline;
+      bar.append(tagNote);
+    }
+
+    const statusRow = document.createElement('div');
+    statusRow.className = 'city-panel__quiet-row';
+
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'city-panel__quiet-badge';
+    statusBadge.textContent = 'No 24/7 camera live right now';
+    statusRow.append(statusBadge);
+
+    if (!isCheckingWindy && this.windyCams.length > 0) {
+      const cam0 = this.windyCams[0];
+      const lapseBtn = document.createElement('button');
+      lapseBtn.type = 'button';
+      lapseBtn.className = 'city-panel__lapse-pill';
+      lapseBtn.title = `Open Windy 24h Time-Lapse (${cam0.title} · ${cam0.distanceKm.toFixed(1)} km)`;
+      lapseBtn.textContent = `⏱ 24h Time-Lapse (${this.windyCams.length})`;
+      lapseBtn.addEventListener('click', () => {
+        this.callbacks.onSelectTap?.();
+        this.windyExpanded = true;
+        this.selectedWindyIdx = 0;
+        this.activeWindyTab = cam0.livePlayerUrl ? 'live' : 'snapshot';
+        this.renderMinimalNoLiveBar(data, false);
+      });
+      statusRow.append(lapseBtn);
+    }
+
+    bar.append(statusRow);
+
+    if ((data.kind === 'landmark' || data.kind === 'sector') && data.jumpToBucurestiLiveAction) {
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'city-panel__jump-live-btn';
+      jumpBtn.textContent = '● Switch to Calea Victoriei 24/7 Live Cam →';
+      jumpBtn.addEventListener('click', () => {
+        this.callbacks.onSelectTap?.();
+        data.jumpToBucurestiLiveAction?.();
+      });
+      bar.append(jumpBtn);
+    }
+
+    container.append(bar);
   }
 
-  /** Appends a discreet source toggle (● 24/7 Live Video | ⏱ Windy Time-Lapse) without resetting active iframe */
   private appendSourceSwitcherIfMissing(): void {
     const container = this.mediaSectionEl;
     if (!container || !this.currentData) return;
@@ -379,7 +454,7 @@ export class CityPanel {
     } else if (this.windyCams.length > 0) {
       this.renderWindyContent(container);
     } else {
-      this.renderHonestNoCamCard(data);
+      this.renderMinimalNoLiveBar(data, false);
     }
   }
 
@@ -389,7 +464,6 @@ export class CityPanel {
   ): void {
     const yt = streams[this.selectedLiveIdx] ?? streams[0];
 
-    // Multi-angle selector strip when a city has 2+ verified 24/7 live streams
     if (streams.length > 1) {
       const camStrip = document.createElement('div');
       camStrip.className = 'city-panel__cam-strip';
@@ -416,7 +490,6 @@ export class CityPanel {
       container.append(camStrip);
     }
 
-    // Honest header strictly ABOVE the 16:9 frame — matches this exact YouTube stream!
     const mediaHead = document.createElement('div');
     mediaHead.className = 'city-panel__media-head';
 
@@ -431,7 +504,6 @@ export class CityPanel {
 
     mediaHead.append(liveTag, titleSpan);
 
-    // Unobstructed 16:9 iframe container (zero overlays!)
     const frameWrap = document.createElement('div');
     frameWrap.className = 'city-panel__iframe-wrap';
 
@@ -445,7 +517,6 @@ export class CityPanel {
     iframe.referrerPolicy = 'strict-origin-when-cross-origin';
     frameWrap.append(iframe);
 
-    // Attribution strictly BELOW the 16:9 frame
     const mediaFoot = document.createElement('div');
     mediaFoot.className = 'city-panel__media-foot';
 
@@ -468,7 +539,6 @@ export class CityPanel {
     const cam = this.windyCams[this.selectedWindyIdx] ?? this.windyCams[0];
     if (!cam) return;
 
-    // Horizontally scrollable camera selector strip when multiple Windy cams exist within radius
     if (this.windyCams.length > 1) {
       const camStrip = document.createElement('div');
       camStrip.className = 'city-panel__cam-strip';
@@ -490,7 +560,11 @@ export class CityPanel {
           this.callbacks.onSelectTap?.();
           this.selectedWindyIdx = idx;
           this.activeWindyTab = item.livePlayerUrl ? 'live' : 'snapshot';
-          this.renderMediaView();
+          if (this.currentData && this.currentData.liveStreams.length === 0 && !this.currentData.pinnedWindyCam) {
+            this.renderMinimalNoLiveBar(this.currentData, false);
+          } else {
+            this.renderMediaView();
+          }
         });
         camStrip.append(btn);
       });
@@ -498,7 +572,6 @@ export class CityPanel {
       container.append(camStrip);
     }
 
-    // Honest header badge strictly matching the active Windy mode (NEVER fake "WINDY LIVE" for snapshots/timelapses!)
     const mediaHead = document.createElement('div');
     mediaHead.className = 'city-panel__media-head';
 
@@ -526,7 +599,6 @@ export class CityPanel {
     mediaHead.append(badge, titleSpan);
     container.append(mediaHead);
 
-    // Clean single-row tabs strictly ABOVE the 16:9 frame
     const tabsRow = document.createElement('div');
     tabsRow.className = 'city-panel__media-tabs';
     tabsRow.setAttribute('role', 'tablist');
@@ -557,13 +629,16 @@ export class CityPanel {
         if (!tab.enabled || this.activeWindyTab === tab.id) return;
         this.callbacks.onSelectTap?.();
         this.activeWindyTab = tab.id;
-        this.renderMediaView();
+        if (this.currentData && this.currentData.liveStreams.length === 0 && !this.currentData.pinnedWindyCam) {
+          this.renderMinimalNoLiveBar(this.currentData, false);
+        } else {
+          this.renderMediaView();
+        }
       });
       tabsRow.append(btn);
     }
     container.append(tabsRow);
 
-    // Unobstructed 16:9 frame
     const frameWrap = document.createElement('div');
     frameWrap.className = 'city-panel__iframe-wrap';
 
@@ -592,7 +667,7 @@ export class CityPanel {
       timestampEl.textContent = `Photo · ${formatSnapshotTimestamp(this.windyFetchedAtMs)} EET`;
 
       this.snapshotRefreshTimerId = window.setInterval(() => {
-        if (!this.open || this.activeSourceMode !== 'windy' || this.activeWindyTab !== 'snapshot') {
+        if (!this.open || this.activeWindyTab !== 'snapshot') {
           this.clearSnapshotRefresh();
           return;
         }
@@ -644,7 +719,6 @@ export class CityPanel {
 
     container.append(frameWrap);
 
-    // Attribution strictly BELOW the 16:9 frame
     const mediaFoot = document.createElement('div');
     mediaFoot.className = 'city-panel__media-foot';
 
@@ -678,104 +752,88 @@ export class CityPanel {
   }
 
   /**
-   * Honest Editorial Card when NO real camera exists within the strict radius:
-   *  - For 3D București landmarks/sectors (radius 1.2 km): sleek Landmark & Live Weather Card.
-   *  - For country cities: clean official public camera directory card.
+   * Modern Apple-Weather / Claude-editorial telemetry block:
+   *  1. Hero Newsreader serif temperature + condition + feels-like + live RO clock
+   *  2. Minimal hairline metric strip (Wind · Humidity · European AQI + PM2.5)
+   *  3. Visual Daylight Progress bar (Sunrise ━━●━━ Sunset)
    */
-  private renderHonestNoCamCard(data: CityPanelData): void {
-    const mediaSection = this.mediaSectionEl;
-    if (!mediaSection) return;
-    mediaSection.innerHTML = '';
-
-    const card = document.createElement('div');
-    card.className = 'city-panel__fallback-card';
-
-    const isLandmark = data.kind === 'landmark' || data.kind === 'sector';
-
-    const tag = document.createElement('div');
-    tag.className = 'city-panel__fallback-tag';
-    tag.textContent = isLandmark
-      ? '3D LANDMARK · LIVE TELEMETRY'
-      : 'LIVE TELEMETRY · PUBLIC CAM DIRECTORY';
-
-    const title = document.createElement('div');
-    title.className = 'city-panel__fallback-title';
-    title.textContent = isLandmark ? data.title : data.camera.kind === 'external' ? data.camera.label : data.title;
-
-    const note = document.createElement('p');
-    note.className = 'city-panel__fallback-note';
-    if (isLandmark) {
-      const lead = data.tagline ? `${data.tagline}. ` : '';
-      note.textContent = `${lead}No public webcam is located within ${data.searchRadiusKm.toFixed(1)} km of this landmark — live weather telemetry below reflects current București conditions.`;
-    } else if (data.camera.kind === 'external') {
-      note.textContent = data.camera.note;
-    } else {
-      note.textContent = `No active webcam found within ${data.searchRadiusKm} km.`;
-    }
-
-    card.append(tag, title, note);
-
-    const btnRow = document.createElement('div');
-    btnRow.className = 'city-panel__fallback-actions';
-
-    if (isLandmark && data.jumpToBucurestiLiveAction) {
-      const jumpBtn = document.createElement('button');
-      jumpBtn.type = 'button';
-      jumpBtn.className = 'city-panel__official-btn city-panel__official-btn--primary';
-      jumpBtn.textContent = '● View Calea Victoriei 24/7 Live Cam →';
-      jumpBtn.addEventListener('click', () => {
-        this.callbacks.onSelectTap?.();
-        data.jumpToBucurestiLiveAction?.();
-      });
-      btnRow.append(jumpBtn);
-    }
-
-    if (data.camera.kind === 'external') {
-      const extBtn = document.createElement('a');
-      extBtn.className = 'city-panel__official-btn';
-      extBtn.href = data.camera.url;
-      extBtn.target = '_blank';
-      extBtn.rel = 'noopener noreferrer';
-      extBtn.textContent = isLandmark
-        ? `Nearby București Public Cams (${data.camera.provider}) ↗`
-        : `Open Official Cam Directory (${data.camera.provider}) ↗`;
-      btnRow.append(extBtn);
-    }
-
-    card.append(btnRow);
-    mediaSection.append(card);
-  }
-
-  private renderTelemetryHtml(weather: CityWeather | undefined): string {
+  private renderEditorialWeatherHtml(weather: CityWeather | undefined): string {
+    const clock = getBucharestNowParts();
     if (!weather) {
       return `
-        <div class="city-panel__stat city-panel__stat--wide">
-          <span class="city-panel__stat-label">STATUS</span>
-          <span class="city-panel__stat-val">Live telemetry syncing…</span>
+        <div class="ed-weather ed-weather--loading">
+          <div class="ed-weather__hero">
+            <span class="ed-weather__temp">--°</span>
+            <div class="ed-weather__summary">
+              <span class="ed-weather__cond">Syncing telemetry…</span>
+              <span class="ed-weather__feels">${clock.clockText} ${clock.tzLabel} · Open-Meteo</span>
+            </div>
+          </div>
         </div>
       `;
     }
 
+    const tempInt = Math.round(weather.temperatureC);
+    const feelsInt = Math.round(weather.apparentTemperatureC);
+
+    const aqiHtml =
+      weather.europeanAqi !== undefined
+        ? `
+          <div class="ed-weather__metric" title="European Air Quality Index${weather.pm25 !== undefined ? ` · PM2.5 ${weather.pm25} µg/m³` : ''}">
+            <span class="ed-weather__metric-label">AIR QUALITY</span>
+            <span class="ed-weather__metric-val ed-weather__aqi-val">
+              <span class="ed-aqi-dot ed-aqi-dot--${weather.aqiTone ?? 'good'}" aria-hidden="true"></span>
+              <span>${weather.europeanAqi} · ${weather.aqiLabel ?? 'Good'}</span>
+            </span>
+            ${weather.pm25 !== undefined ? `<span class="ed-weather__metric-sub">PM2.5 ${weather.pm25} µg/m³</span>` : ''}
+          </div>
+        `
+        : `
+          <div class="ed-weather__metric">
+            <span class="ed-weather__metric-label">AIR QUALITY</span>
+            <span class="ed-weather__metric-val">—</span>
+          </div>
+        `;
+
+    // Visual daylight progress calculation based on real Romania sunrise / sunset
+    const srH = parseHHMMToHours(weather.sunrise) ?? 7.75;
+    const ssH = parseHHMMToHours(weather.sunset) ?? 16.75;
+    const span = Math.max(1, ssH - srH);
+    const rawPct = ((clock.fractionalHour - srH) / span) * 100;
+    const clampedPct = Math.max(0, Math.min(100, rawPct));
+    const isCurrentlyDaylight = clock.fractionalHour >= srH && clock.fractionalHour <= ssH;
+
     return `
-      <div class="city-panel__stat">
-        <span class="city-panel__stat-label">TEMPERATURE</span>
-        <span class="city-panel__stat-val city-panel__stat-val--gold">${weather.temperatureC.toFixed(1)}°C</span>
-      </div>
-      <div class="city-panel__stat">
-        <span class="city-panel__stat-label">CONDITION</span>
-        <span class="city-panel__stat-val city-panel__stat-val--cyan">${weather.conditionLabel}</span>
-      </div>
-      <div class="city-panel__stat">
-        <span class="city-panel__stat-label">FEELS LIKE</span>
-        <span class="city-panel__stat-val">${weather.apparentTemperatureC.toFixed(1)}°C</span>
-      </div>
-      <div class="city-panel__stat">
-        <span class="city-panel__stat-label">WIND / RH</span>
-        <span class="city-panel__stat-val">${Math.round(weather.windSpeedKmh)} km/h · ${weather.humidityPct}%</span>
-      </div>
-      <div class="city-panel__stat city-panel__stat--wide">
-        <span class="city-panel__stat-label">SUNRISE / SUNSET (RO)</span>
-        <span class="city-panel__stat-val">☀ ${weather.sunrise} · ☽ ${weather.sunset}</span>
+      <div class="ed-weather">
+        <div class="ed-weather__hero">
+          <span class="ed-weather__temp">${tempInt}°</span>
+          <div class="ed-weather__summary">
+            <span class="ed-weather__cond">${weather.conditionLabel}</span>
+            <span class="ed-weather__feels">Feels ${feelsInt}°</span>
+          </div>
+          <span class="ed-weather__clock">${clock.clockText} ${clock.tzLabel}</span>
+        </div>
+
+        <div class="ed-weather__strip">
+          <div class="ed-weather__metric">
+            <span class="ed-weather__metric-label">WIND</span>
+            <span class="ed-weather__metric-val">${Math.round(weather.windSpeedKmh)} km/h</span>
+          </div>
+          <div class="ed-weather__metric">
+            <span class="ed-weather__metric-label">HUMIDITY</span>
+            <span class="ed-weather__metric-val">${weather.humidityPct}%</span>
+          </div>
+          ${aqiHtml}
+        </div>
+
+        <div class="ed-weather__daylight" aria-label="Daylight progress from sunrise ${weather.sunrise} to sunset ${weather.sunset}">
+          <span class="ed-weather__sun-label">☀ ${weather.sunrise}</span>
+          <div class="ed-weather__track">
+            <div class="ed-weather__track-fill" style="width: ${clampedPct.toFixed(1)}%"></div>
+            <span class="ed-weather__sun-dot ${isCurrentlyDaylight ? 'is-day' : 'is-night'}" style="left: ${clampedPct.toFixed(1)}%"></span>
+          </div>
+          <span class="ed-weather__sun-label">${weather.sunset} ☽</span>
+        </div>
       </div>
     `;
   }
@@ -786,7 +844,7 @@ export class CityPanel {
 }
 
 /**
- * Click-to-Play 2×2 Multi-Cam Wall of 4 verified live 24/7 Romanian YouTube streams.
+ * Click-to-Play 2×2 Multi-Cam Wall of up to 4 verified currently-active 24/7 live Romanian streams.
  * Strict Multi-Cam Rules:
  *   - NO simultaneous autoplay (each tile starts as click-to-play poster card)
  *   - Every tile >= 200×200 px
@@ -841,6 +899,8 @@ export class MultiCamWall {
   private render(): void {
     this.overlayEl.innerHTML = '';
 
+    const streams = getMultiCamWallStreams();
+
     const modal = document.createElement('div');
     modal.className = 'multicam-modal';
 
@@ -850,7 +910,7 @@ export class MultiCamWall {
       <div class="multicam-header__left">
         <span class="city-panel__live-dot"></span>
         <span class="multicam-header__title">România Live · Multi-Cam Wall</span>
-        <span class="multicam-header__hint">Click any tile to play · 4 verified 24/7 live streams</span>
+        <span class="multicam-header__hint">Click any tile to play · ${streams.length} verified active 24/7 streams</span>
       </div>
     `;
 
@@ -865,7 +925,7 @@ export class MultiCamWall {
     const grid = document.createElement('div');
     grid.className = 'multicam-grid';
 
-    for (const cam of MULTI_CAM_WALL_STREAMS) {
+    for (const cam of streams) {
       grid.append(this.createTile(cam));
     }
 
@@ -878,7 +938,6 @@ export class MultiCamWall {
     tile.className = 'multicam-tile';
     tile.dataset.camId = cam.id;
 
-    // Header strictly ABOVE the 16:9 media area (zero iframe overlay!)
     const tileHead = document.createElement('div');
     tileHead.className = 'multicam-tile__head';
     tileHead.innerHTML = `
