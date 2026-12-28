@@ -1,6 +1,6 @@
 # AGENTS.md — RO3D // România Live
 
-Non-negotiable engineering, visual, 3D craft, and milestone rules for every agent working in `D:\projects\Romania3DLive`.
+Non-negotiable engineering, visual, 3D craft, and milestone rules for every agent working in this repository.
 
 ## 1. Visual Reference Bar
 - Full-viewport `100vw x 100vh` dark cinematic WebGL experience (`overflow: hidden`, zero page scrollbars).

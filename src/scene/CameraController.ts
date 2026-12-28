@@ -14,6 +14,22 @@ interface FlyTransition {
 export const OVERVIEW_CAMERA_POS = new THREE.Vector3(0.55, 8.6, 11.4);
 export const OVERVIEW_CAMERA_TARGET = new THREE.Vector3(0.05, 0.12, 0.15);
 
+/**
+ * Computes responsive overview camera position so Romania's full east-west span
+ * (Banat `X = -6` through Danube Delta `X = +6`) never clips on narrower viewports (`aspect < 1.15`).
+ */
+export function computeOverviewCameraPos(aspect: number): THREE.Vector3 {
+  if (aspect >= 1.15) {
+    return OVERVIEW_CAMERA_POS.clone();
+  }
+  const safeAspect = Math.max(aspect, 0.48);
+  const scale = Math.min(1.85, Math.max(1.06, 1.26 / safeAspect));
+  const offset = OVERVIEW_CAMERA_POS.clone().sub(OVERVIEW_CAMERA_TARGET);
+  offset.x *= 0.35; // Center horizontally on narrower screens so Banat has full left margin
+  offset.multiplyScalar(scale);
+  return OVERVIEW_CAMERA_TARGET.clone().add(offset);
+}
+
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
@@ -26,8 +42,9 @@ export class CameraController {
   private readonly onControlStart: () => void;
 
   constructor(domElement: HTMLElement, width: number, height: number) {
-    this.camera = new THREE.PerspectiveCamera(40, width / Math.max(height, 1), 0.1, 240);
-    this.camera.position.copy(OVERVIEW_CAMERA_POS);
+    const aspect = width / Math.max(height, 1);
+    this.camera = new THREE.PerspectiveCamera(40, aspect, 0.1, 240);
+    this.camera.position.copy(computeOverviewCameraPos(aspect));
 
     this.controls = new OrbitControls(this.camera, domElement);
     this.controls.enableDamping = true;
@@ -38,7 +55,7 @@ export class CameraController {
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = false;
     this.controls.minDistance = 2.6;
-    this.controls.maxDistance = 32;
+    this.controls.maxDistance = 38;
     this.controls.minPolarAngle = 0.18;
     this.controls.maxPolarAngle = Math.PI * 0.455;
     this.controls.target.copy(OVERVIEW_CAMERA_TARGET);
@@ -71,7 +88,7 @@ export class CameraController {
   }
 
   public resetOverview(durationMs = 1100): Promise<void> {
-    return this.flyTo(OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET, durationMs);
+    return this.flyTo(computeOverviewCameraPos(this.camera.aspect), OVERVIEW_CAMERA_TARGET, durationMs);
   }
 
   public cancelFlyTo(): void {

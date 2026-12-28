@@ -18,14 +18,21 @@ let cachedResult = null;
 let inFlightCheck = null;
 
 function loadCuratedStreams(rootDir) {
-  const filePath = path.join(rootDir, 'src', 'data', 'curated_streams.json');
-  try {
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  const candidates = [
+    path.join(rootDir, 'server', 'curated_streams.json'),
+    path.join(rootDir, 'src', 'data', 'curated_streams.json'),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // Try next candidate
+    }
   }
+  return [];
 }
 
 async function fetchHtml(url) {

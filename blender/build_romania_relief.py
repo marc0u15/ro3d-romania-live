@@ -4,8 +4,8 @@ Builds a museum-grade 3D topographic relief maquette of Romania from real
 public-domain geographic data (geoBoundaries ROU ADM0 + NASA SRTM / Mapzen Terrarium DEM).
 
 Outputs:
-  - D:/projects/Romania3DLive/blender/RomaniaRelief.blend
-  - D:/projects/Romania3DLive/public/models/romania_relief.glb (< 45,000 tris, < 1.5 MB)
+  - blender/RomaniaRelief.blend
+  - public/models/romania_relief.glb (< 45,000 tris, < 1.5 MB)
 
 Named clean sub-meshes:
   1. Romania_Terrain       (sculpted Carpathians, Transylvania, plains, carved Danube, clean UVs & smooth normals)
@@ -40,7 +40,7 @@ RELIEF_AMP_Z = 1.115
 MAX_ELEV_M = 2544.0  # Vârful Moldoveanu
 PLINTH_BOTTOM_Z = -0.45
 
-PROJECT_ROOT = r"D:\projects\Romania3DLive"
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) if "__file__" in globals() else os.getcwd()
 GEOJSON_PATH = os.path.join(PROJECT_ROOT, "blender", "data", "romania_adm0.geojson")
 DEM_DIR = os.path.join(PROJECT_ROOT, "blender", "data", "dem_z7")
 BLEND_OUT = os.path.join(PROJECT_ROOT, "blender", "RomaniaRelief.blend")

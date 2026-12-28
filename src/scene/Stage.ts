@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Atmosphere } from './Atmosphere';
-import { CameraController, OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET } from './CameraController';
+import { CameraController } from './CameraController';
 import { RomaniaMap } from './RomaniaMap';
 import { CityBeacons } from './CityBeacons';
 import { CityScene, type ProjectedSectorLabel } from './CityScene';
@@ -171,7 +171,8 @@ export class Stage {
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const initialProfile = this.computeGraphicsProfile('auto');
+    const pixelRatio = initialProfile.dpr;
 
     this.scene = new THREE.Scene();
     this.scene.background = this.sceneBgColor;
@@ -249,7 +250,7 @@ export class Stage {
     this.scene.add(this.cityBeacons.group);
     this.registerCountryLayer(this.cityBeacons);
 
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = this.computeGraphicsProfile(this.graphicsQuality).dpr;
     this.weatherFX = new WeatherFX(this.cityBeacons.records, pixelRatio);
     this.scene.add(this.weatherFX.group);
     this.registerCountryLayer(this.weatherFX);
@@ -346,16 +347,33 @@ export class Stage {
     this.applySolarState(computeSolarState(presetHour, false, nowParts));
   }
 
+  private computeGraphicsProfile(quality: GraphicsQuality): { dpr: number; bloomEnabled: boolean } {
+    const rawDpr = window.devicePixelRatio || 1;
+    if (quality === 'performance') {
+      return { dpr: 1, bloomEnabled: false };
+    }
+    if (quality === 'high') {
+      return { dpr: Math.min(rawDpr, 2), bloomEnabled: true };
+    }
+    // Auto mode: detect mobile / low-power devices -> disable bloom & cap DPR to 1.5
+    const isNarrow = window.innerWidth < 768;
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
+    const isLowPowerCpu = typeof cores === 'number' && cores > 0 && cores <= 4;
+    if (isNarrow || isLowPowerCpu) {
+      return { dpr: Math.min(rawDpr, 1.5), bloomEnabled: false };
+    }
+    return { dpr: Math.min(rawDpr, 2), bloomEnabled: true };
+  }
+
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
-    const isPerf = quality === 'performance';
-    const dpr = isPerf ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const { dpr, bloomEnabled } = this.computeGraphicsProfile(quality);
 
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
     this.atmosphere.setPixelRatio(dpr);
     this.weatherFX?.setPixelRatio(dpr);
-    this.bloomPass.enabled = !isPerf;
+    this.bloomPass.enabled = bloomEnabled;
 
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
@@ -419,11 +437,11 @@ export class Stage {
     this.sceneBgColor.copy(BG_NIGHT).lerp(BG_DUSK, duskBlend).lerp(BG_DAY, dayBlend);
     this.sceneFog.color.copy(this.sceneBgColor);
 
-    // Modulate UnrealBloomPass cleanly down to 0.0 in Daylight Ceramic (and disabled in Performance mode)
+    // Modulate UnrealBloomPass cleanly down to 0.0 in Daylight Ceramic (and disabled in Performance / low-power Auto)
+    const { bloomEnabled } = this.computeGraphicsProfile(this.graphicsQuality);
     const darkBloom = THREE.MathUtils.lerp(0.38, 0.34, duskBlend);
-    this.bloomPass.strength =
-      this.graphicsQuality === 'performance' ? 0 : THREE.MathUtils.lerp(darkBloom, 0.0, dayBlend);
-    this.bloomPass.enabled = this.graphicsQuality !== 'performance';
+    this.bloomPass.strength = bloomEnabled ? THREE.MathUtils.lerp(darkBloom, 0.0, dayBlend) : 0;
+    this.bloomPass.enabled = bloomEnabled;
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.14, 1.06, dayBlend);
 
     this.romaniaMap.setFogColor(this.sceneBgColor);
@@ -776,7 +794,7 @@ export class Stage {
       return;
     }
 
-    await this.cameraController.flyTo(OVERVIEW_CAMERA_POS, OVERVIEW_CAMERA_TARGET, 900);
+    await this.cameraController.resetOverview(900);
     this.isTransitioning = false;
   }
 
@@ -1192,17 +1210,17 @@ export class Stage {
 
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const pixelRatio =
-      this.graphicsQuality === 'performance' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const { dpr, bloomEnabled } = this.computeGraphicsProfile(this.graphicsQuality);
 
     this.cameraController.resize(width, height);
-    this.atmosphere.setPixelRatio(pixelRatio);
-    this.weatherFX?.setPixelRatio(pixelRatio);
+    this.atmosphere.setPixelRatio(dpr);
+    this.weatherFX?.setPixelRatio(dpr);
+    this.bloomPass.enabled = bloomEnabled;
 
-    this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
 
-    this.composer.setPixelRatio(pixelRatio);
+    this.composer.setPixelRatio(dpr);
     this.composer.setSize(width, height);
     this.bloomPass.setSize(
       Math.max(1, Math.floor(width * 0.5)),

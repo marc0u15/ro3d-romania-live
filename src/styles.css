@@ -2539,6 +2539,85 @@ body,
 }
 
 /* ============================================================================
+   EDITORIAL WEBGL FALLBACK CARD
+   ============================================================================ */
+.webgl-fallback {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg-app);
+  pointer-events: auto;
+}
+
+.webgl-fallback__card {
+  width: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 26px 28px;
+  border-radius: var(--radius-card);
+  background: var(--surface-glass-strong);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-drawer);
+}
+
+.webgl-fallback__kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--accent-terracotta);
+}
+
+.webgl-fallback__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.18;
+  color: var(--text-primary);
+}
+
+.webgl-fallback__copy {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.webgl-fallback__steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.webgl-fallback__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.webgl-fallback__foot a {
+  color: var(--accent-primary);
+  text-decoration: none;
+}
+
+/* ============================================================================
    RESPONSIVE GUARDRAILS
    ============================================================================ */
 @media (max-width: 1280px) {
@@ -2562,9 +2641,50 @@ body,
   }
 }
 
+@media (max-width: 900px) {
+  .hud-slot-top-left {
+    top: 12px;
+    left: 12px;
+    max-width: calc(50vw - 16px);
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hud-slot-top-right {
+    top: 12px;
+    right: 12px;
+    max-width: calc(50vw - 16px);
+    gap: 5px;
+  }
+  .hud-slot-bottom-center {
+    bottom: 12px;
+    max-width: calc(100vw - 24px);
+  }
+  .hud-solar__slider {
+    width: 140px;
+  }
+  .hud-slot-right {
+    top: 104px;
+    right: 12px;
+    bottom: 118px;
+    width: min(352px, calc(100vw - 24px));
+  }
+}
+
 @media (max-width: 720px) {
   .multicam-grid {
     grid-template-columns: 1fr;
+  }
+  .hud-brand {
+    padding: 6px 12px;
+  }
+  .hud-brand__title {
+    font-size: 13.5px;
+  }
+  .hud-live-filter-btn span:nth-child(2) {
+    display: none;
+  }
+  .hud-solar__phase {
+    min-width: auto;
   }
 }
 

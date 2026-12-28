@@ -42,7 +42,7 @@ PLINTH_HALF_Y = 5.95
 PLINTH_CORNER_R = 1.35
 PLINTH_BOTTOM_Z = -0.35
 
-PROJECT_ROOT = r"D:\projects\Romania3DLive"
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) if "__file__" in globals() else os.getcwd()
 DATA_DIR = os.path.join(PROJECT_ROOT, "blender", "data")
 OSM_CENTRAL_PATH = os.path.join(DATA_DIR, "bucuresti_osm.json")
 OSM_S6_PATH = os.path.join(DATA_DIR, "bucuresti_s6_osm.json")

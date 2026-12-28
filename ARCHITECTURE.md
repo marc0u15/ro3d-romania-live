@@ -5,7 +5,7 @@ System architecture, directory boundaries, rendering pipeline, and milestone roa
 ## 1. Project Layout
 
 ```text
-D:\projects\Romania3DLive
+ro3d-romania-live/
 ├── AGENTS.md                 # Non-negotiable visual, 3D craft, performance, and milestone rules
 ├── ARCHITECTURE.md           # System design, pipeline contracts, and milestone plan
 ├── index.html                # Full-viewport entry shell + Inter / JetBrains Mono fonts
