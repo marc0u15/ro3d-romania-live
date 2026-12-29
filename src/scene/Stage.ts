@@ -47,6 +47,14 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function detectMobileDevice(): boolean {
+  return (
+    (typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches) ||
+    window.innerWidth < 768
+  );
+}
+
 export type SceneMode = 'country' | 'city';
 export type CitySubView = 'overview' | 'sector' | 'zone';
 
@@ -171,6 +179,7 @@ export class Stage {
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
+    const isMobile = detectMobileDevice();
     const initialProfile = this.computeGraphicsProfile('auto');
     const pixelRatio = initialProfile.dpr;
 
@@ -199,9 +208,11 @@ export class Stage {
     this.romaniaMap = new RomaniaMap();
     this.scene.add(this.romaniaMap.group);
 
+    // Mobile-safe FBO: disable MSAA & HalfFloat on mobile GPUs (iOS Safari / Adreno / Mali)
+    // so framebuffer completeness NEVER fails even if the user manually picks High quality.
     this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
-      samples: 4,
+      type: isMobile ? THREE.UnsignedByteType : THREE.HalfFloatType,
+      samples: isMobile ? 0 : 4,
     });
 
     this.composer = new EffectComposer(this.renderer, this.renderTarget);
@@ -215,6 +226,7 @@ export class Stage {
       0.36,
       0.92,
     );
+    this.bloomPass.enabled = initialProfile.bloomEnabled;
     const outputPass = new OutputPass();
 
     this.composer.addPass(renderPass);
@@ -355,11 +367,11 @@ export class Stage {
     if (quality === 'high') {
       return { dpr: Math.min(rawDpr, 2), bloomEnabled: true };
     }
-    // Auto mode: detect mobile / low-power devices -> disable bloom & cap DPR to 1.5
-    const isNarrow = window.innerWidth < 768;
+    // Auto mode: detect mobile / touch / low-power devices -> disable bloom & cap DPR to 1.5
+    const isMobile = detectMobileDevice();
     const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
     const isLowPowerCpu = typeof cores === 'number' && cores > 0 && cores <= 4;
-    if (isNarrow || isLowPowerCpu) {
+    if (isMobile || isLowPowerCpu) {
       return { dpr: Math.min(rawDpr, 1.5), bloomEnabled: false };
     }
     return { dpr: Math.min(rawDpr, 2), bloomEnabled: true };
@@ -1202,7 +1214,13 @@ export class Stage {
       this.emitTooltipPosition();
     }
 
-    this.composer.render();
+    // Bypass EffectComposer completely whenever bloom is disabled or effectively 0 (mobile + Daylight Ceramic)
+    // so rendering goes directly to the native WebGL canvas with zero offscreen FBO issues.
+    if (!this.bloomPass.enabled || this.bloomPass.strength <= 0.005) {
+      this.renderer.render(this.scene, this.cameraController.camera);
+    } else {
+      this.composer.render();
+    }
   };
 
   private handleResize(): void {

@@ -466,6 +466,7 @@ export class CityScene {
 
     return new THREE.ShaderMaterial({
       uniforms: this.buildingsUniforms,
+      precision: 'highp',
       vertexShader: /* glsl */ `
         varying vec3 vWorldPos;
         varying vec3 vWorldNormal;
@@ -501,7 +502,7 @@ export class CityScene {
 
           float hNorm = clamp(vHeight / 0.44, 0.0, 1.0);
           float isRoof = smoothstep(0.65, 0.92, N.y);
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+          float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 3.0);
 
           float floorBand = smoothstep(0.35, 0.85, sin(vHeight * 115.0) * 0.5 + 0.5);
           float windowGlow = (1.0 - isRoof) * floorBand * smoothstep(0.04, 0.20, vHeight) * 0.07;

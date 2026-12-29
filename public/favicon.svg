@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="RO3D România Live emblem">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E1A17" />
+      <stop offset="100%" stop-color="#12100E" />
+    </linearGradient>
+    <linearGradient id="crest" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E6B87A" />
+      <stop offset="100%" stop-color="#D97757" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)" />
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="none" stroke="#E6B87A" stroke-opacity="0.24" stroke-width="1.5" />
+  <!-- Stylized Romania outer topographic contour ring -->
+  <path
+    d="M15 31 L20 20 L31 16 L43 19 L50 28 L49 38 L52 44 L44 46 L35 48 L22 46 L14 39 Z"
+    fill="none"
+    stroke="#E6B87A"
+    stroke-opacity="0.45"
+    stroke-width="1.6"
+    stroke-linejoin="round"
+  />
+  <!-- Carpathian Mountain Arc relief ridge -->
+  <path
+    d="M21 37 C23 29, 28 24, 35 24 C40 24, 42 29, 39 34 C36 38, 28 38, 24 39"
+    fill="none"
+    stroke="url(#crest)"
+    stroke-width="2.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Inner alpine elevation contour -->
+  <path
+    d="M26 33 C28 28.5, 32 27.5, 35.5 29"
+    fill="none"
+    stroke="#E6B87A"
+    stroke-opacity="0.72"
+    stroke-width="1.4"
+    stroke-linecap="round"
+  />
+  <!-- Warm terracotta city beacon (București) -->
+  <circle cx="38" cy="41.5" r="3.2" fill="#D97757" />
+  <circle cx="38" cy="41.5" r="6" fill="none" stroke="#D97757" stroke-opacity="0.45" stroke-width="1.2" />
+</svg>

@@ -16,17 +16,27 @@ export const OVERVIEW_CAMERA_TARGET = new THREE.Vector3(0.05, 0.12, 0.15);
 
 /**
  * Computes responsive overview camera position so Romania's full east-west span
- * (Banat `X = -6` through Danube Delta `X = +6`) never clips on narrower viewports (`aspect < 1.15`).
+ * (Banat `X = -6` through Danube Delta `X = +6`) never clips on narrower or portrait
+ * viewports (`aspect < 1.15`, including `769×806` and `390×844` phones).
  */
 export function computeOverviewCameraPos(aspect: number): THREE.Vector3 {
   if (aspect >= 1.15) {
     return OVERVIEW_CAMERA_POS.clone();
   }
-  const safeAspect = Math.max(aspect, 0.48);
-  const scale = Math.min(1.85, Math.max(1.06, 1.26 / safeAspect));
+  const safeAspect = Math.max(aspect, 0.38);
+  const halfFovRad = THREE.MathUtils.degToRad(20); // 40° vertical FOV / 2
+  const tanHalfH = Math.tan(halfFovRad) * safeAspect;
+  // Required distance to keep full half-width (6.45 units including plinth & margin) cleanly inside frame
+  const desiredDist = 6.45 / Math.max(tanHalfH, 0.12);
   const offset = OVERVIEW_CAMERA_POS.clone().sub(OVERVIEW_CAMERA_TARGET);
-  offset.x *= 0.35; // Center horizontally on narrower screens so Banat has full left margin
+  offset.x *= 0.22; // Center horizontally on narrow/portrait screens
+  const baseDist = offset.length();
+  const scale = Math.min(2.95, Math.max(1.06, desiredDist / baseDist));
   offset.multiplyScalar(scale);
+  // On portrait phones, tilt slightly higher so the map sits gracefully above the bottom dock/sheet
+  if (safeAspect < 0.72) {
+    offset.y *= 1.08;
+  }
   return OVERVIEW_CAMERA_TARGET.clone().add(offset);
 }
 
@@ -55,7 +65,7 @@ export class CameraController {
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = false;
     this.controls.minDistance = 2.6;
-    this.controls.maxDistance = 38;
+    this.controls.maxDistance = 54;
     this.controls.minPolarAngle = 0.18;
     this.controls.maxPolarAngle = Math.PI * 0.455;
     this.controls.target.copy(OVERVIEW_CAMERA_TARGET);

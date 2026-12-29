@@ -164,6 +164,7 @@ export class RomaniaMap {
 
     return new THREE.ShaderMaterial({
       uniforms: this.terrainUniforms,
+      precision: 'highp',
       vertexShader: /* glsl */ `
         varying vec3 vWorldPos;
         varying vec3 vWorldNormal;
@@ -236,11 +237,13 @@ export class RomaniaMap {
           // Smooth per-fragment transitions across Midnight -> Warm Dusk -> Daylight Ceramic
           float duskBlend = smoothstep(-7.0, 0.5, elevDeg);
           float dayBlend  = smoothstep(0.5, 8.5, elevDeg);
-          float twilightBand = exp(-pow((elevDeg - 0.5) / 4.2, 2.0));
+          // Avoid pow(negative, 2.0) which produces NaN on strict mobile GLSL ES GPUs
+          float twNorm = (elevDeg - 0.5) / 4.2;
+          float twilightBand = exp(-(twNorm * twNorm));
 
           float elevNorm = clamp((vElevation - 0.035) / 1.115, 0.0, 1.0);
           float slope = 1.0 - clamp(N.y, 0.0, 1.0);
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+          float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 3.2);
 
           // ------------------------------------------------------------------
           // 1. WARM MIDNIGHT EDITORIAL — Velvety midnight-slate & silver moonlight
@@ -259,7 +262,7 @@ export class RomaniaMap {
           float moonDiff = max(dot(N, moonDir), 0.0);
           float backDiff = max(dot(N, warmBackDir), 0.0);
           vec3 halfMoon = normalize(moonDir + V);
-          float moonSpec = pow(max(dot(N, halfMoon), 0.0), 22.0) * (0.08 + 0.18 * elevNorm);
+          float moonSpec = pow(max(dot(N, halfMoon), 0.0001), 22.0) * (0.08 + 0.18 * elevNorm);
 
           vec3 nightLit =
             nightAlbedo * (0.42 + 0.86 * moonDiff) +
@@ -281,12 +284,12 @@ export class RomaniaMap {
 
           float sunDiff = max(dot(N, sunDir), 0.0);
           vec3 halfSun = normalize(sunDir + V);
-          float duskSpec = pow(max(dot(N, halfSun), 0.0), 18.0) * (0.10 + 0.22 * elevNorm);
+          float duskSpec = pow(max(dot(N, halfSun), 0.0001), 18.0) * (0.10 + 0.22 * elevNorm);
 
           vec3 duskLit =
             duskAlbedo * (0.38 + 0.96 * sunDiff * vec3(1.12, 0.84, 0.56)) +
             vec3(0.92, 0.58, 0.32) * duskSpec * 0.52 +
-            vec3(0.85, 0.47, 0.34) * pow(sunDiff, 2.2) * (0.12 + 0.26 * elevNorm) +
+            vec3(0.85, 0.47, 0.34) * pow(max(sunDiff, 0.0001), 2.2) * (0.12 + 0.26 * elevNorm) +
             vec3(0.26, 0.18, 0.13) * fresnel * 0.18;
 
           // ------------------------------------------------------------------
@@ -320,14 +323,18 @@ export class RomaniaMap {
           litColor += terminatorKiss * (1.0 - dayBlend * 0.85);
 
           // ------------------------------------------------------------------
-          // 4. ANTI-ALIASED EDITORIAL TOPOGRAPHIC CONTOUR LINES
+          // 4. ANTI-ALIASED EDITORIAL TOPOGRAPHIC CONTOUR LINES (mobile-safe guards)
           // ------------------------------------------------------------------
-          float minorCoord = vElevation / uMinorInterval;
-          float minorDist = abs(fract(minorCoord - 0.5) - 0.5) / max(fwidth(minorCoord), 0.0001);
+          float minorStep = max(uMinorInterval, 0.001);
+          float minorCoord = vElevation / minorStep;
+          float minorFw = max(fwidth(minorCoord), 0.0005);
+          float minorDist = abs(fract(minorCoord - 0.5) - 0.5) / minorFw;
           float minorLine = 1.0 - smoothstep(0.0, 1.25, minorDist);
 
-          float majorCoord = vElevation / uMajorInterval;
-          float majorDist = abs(fract(majorCoord - 0.5) - 0.5) / max(fwidth(majorCoord), 0.0001);
+          float majorStep = max(uMajorInterval, 0.001);
+          float majorCoord = vElevation / majorStep;
+          float majorFw = max(fwidth(majorCoord), 0.0005);
+          float majorDist = abs(fract(majorCoord - 0.5) - 0.5) / majorFw;
           float majorLine = 1.0 - smoothstep(0.0, 1.45, majorDist);
 
           float reliefMask = smoothstep(0.036, 0.115, vElevation);

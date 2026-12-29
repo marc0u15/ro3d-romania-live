@@ -270,7 +270,7 @@ export class Hud {
 
     const weatherFxBtn = document.createElement('button');
     weatherFxBtn.type = 'button';
-    weatherFxBtn.className = 'hud-pill hud-control-btn is-active';
+    weatherFxBtn.className = 'hud-pill hud-control-btn hud-hide-mobile is-active';
     weatherFxBtn.setAttribute('aria-pressed', 'true');
     weatherFxBtn.title = 'Toggle LIVE 3D Weather FX above cities';
     weatherFxBtn.innerHTML = `<span class="hud-control-btn__dot" aria-hidden="true"></span><span class="hud-btn-text">Weather FX</span>`;
@@ -302,7 +302,7 @@ export class Hud {
 
     const shareBtn = document.createElement('button');
     shareBtn.type = 'button';
-    shareBtn.className = 'hud-pill hud-control-btn';
+    shareBtn.className = 'hud-pill hud-control-btn hud-hide-mobile';
     shareBtn.title = 'Copy shareable link to current view';
     shareBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">↗</span><span class="hud-share-label">Share</span>`;
     shareBtn.addEventListener('click', () => {
@@ -587,6 +587,16 @@ export class Hud {
     `;
     slotBottomLeft.append(attrPill);
 
+    // Discreet Bottom-Right Editorial Signature Pill
+    const slotBottomRight = document.createElement('div');
+    slotBottomRight.className = 'hud-slot hud-slot-bottom-right';
+    slotBottomRight.innerHTML = `
+      <span class="hud-pill hud-signature" aria-label="Crafted by gogomarco">
+        <span class="hud-signature__prefix">Crafted by</span>
+        <span class="hud-signature__name">gogomarco</span>
+      </span>
+    `;
+
     // Floating Hover Tooltip
     const tooltip = document.createElement('div');
     tooltip.className = 'hud-tooltip';
@@ -646,6 +656,7 @@ export class Hud {
       slotBottomCenter,
       slotRight,
       slotBottomLeft,
+      slotBottomRight,
       tooltip,
     );
 

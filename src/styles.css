@@ -195,7 +195,9 @@ body,
 #app {
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   background-color: var(--surface-backdrop);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -214,6 +216,7 @@ body,
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   cursor: grab;
   touch-action: none;
 }
@@ -226,6 +229,7 @@ body,
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 #hud-root {
@@ -2617,8 +2621,56 @@ body,
   text-decoration: none;
 }
 
+/* Discreet Bottom-Right Editorial Signature Pill */
+.hud-slot-bottom-right {
+  right: 20px;
+  bottom: 20px;
+  z-index: 11;
+  transition: opacity 200ms ease;
+}
+
+.hud-signature {
+  gap: 5px;
+  padding: 6px 12px;
+  opacity: 0.76;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.hud-signature:hover {
+  opacity: 1;
+}
+
+.hud-signature__prefix {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: var(--text-muted);
+}
+
+.hud-signature__name {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
+
+/* Mobile bottom-sheet drag handle (hidden on desktop) */
+.city-panel__sheet-handle {
+  display: none;
+  width: 38px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-hover);
+  margin: 0 auto 4px;
+  flex-shrink: 0;
+}
+
 /* ============================================================================
-   RESPONSIVE GUARDRAILS
+   RESPONSIVE GUARDRAILS & MOBILE PORTRAIT (<= 767px)
    ============================================================================ */
 @media (max-width: 1280px) {
   .hud-slot-bottom-left {
@@ -2639,6 +2691,9 @@ body,
   .hud-control-btn {
     padding: 8px 10px;
   }
+  .hud-slot-bottom-right {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {
@@ -2656,7 +2711,7 @@ body,
     gap: 5px;
   }
   .hud-slot-bottom-center {
-    bottom: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 24px);
   }
   .hud-solar__slider {
@@ -2670,21 +2725,188 @@ body,
   }
 }
 
-@media (max-width: 720px) {
-  .multicam-grid {
-    grid-template-columns: 1fr;
+@media (max-width: 767px) {
+  /* Single-row non-overlapping mobile top bar across overview, CityPanel & 3D București */
+  .hud-slot-top-left {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    max-width: 132px;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  .hud-slot-top-right {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    max-width: calc(100vw - 146px);
+    flex-wrap: nowrap;
+    gap: 3px;
   }
   .hud-brand {
-    padding: 6px 12px;
+    padding: 6px 9px;
+    gap: 6px;
+  }
+  .hud-brand__code,
+  .hud-brand__sep {
+    display: none;
   }
   .hud-brand__title {
-    font-size: 13.5px;
+    font-size: 12.5px;
+    white-space: nowrap;
   }
-  .hud-live-filter-btn span:nth-child(2) {
+  .hud-lod-badge {
+    display: none !important;
+  }
+  .hud-live-filter-btn {
+    display: none !important;
+  }
+  .hud-hide-mobile {
+    display: none !important;
+  }
+  .hud-control-btn {
+    padding: 5px;
+    min-width: 28px;
+    min-height: 28px;
+    justify-content: center;
+  }
+  .hud-action {
+    padding: 5px 7px;
+    min-width: 28px;
+    min-height: 28px;
+    justify-content: center;
+    gap: 0;
+  }
+  .hud-action__label,
+  .hud-action__kbd {
     display: none;
+  }
+  .city-panel__close-btn kbd {
+    display: none;
+  }
+
+  /* Compact bottom dock with safe-area-inset-bottom (strictly contained within 100vw - 20px) */
+  .hud-slot-bottom-center {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: calc(100vw - 20px);
+    max-width: calc(100vw - 20px);
+    gap: 6px;
+    transition: opacity 180ms ease, transform 200ms ease;
+  }
+  .hud-country-dock {
+    width: 100%;
+    max-width: 100%;
+  }
+  .hud-solar-pill {
+    width: 100%;
+    justify-content: space-between;
+    padding: 5px 8px 5px 10px;
+    gap: 6px;
   }
   .hud-solar__phase {
     min-width: auto;
+    font-size: 9.5px;
+  }
+  .hud-solar__slider {
+    flex: 1;
+    width: auto;
+    min-width: 84px;
+  }
+  .hud-solar__time {
+    min-width: auto;
+    font-size: 10px;
+  }
+  .hud-search-pill {
+    width: 100%;
+    max-width: 100%;
+    justify-content: flex-start;
+    padding: 4px 6px 4px 10px;
+  }
+  .hud-search-wrap {
+    flex: 0 0 124px;
+    min-width: 112px;
+    max-width: 128px;
+  }
+  .hud-search-input {
+    width: 100%;
+    font-size: 11.5px;
+  }
+  .hud-city-dock {
+    width: 100%;
+  }
+  .hud-city-sectors-bar,
+  .hud-city-zones-bar {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* Subtle mobile signature pill right above bottom dock; hides when bottom sheet opens */
+  .hud-slot-bottom-right {
+    display: block;
+    right: 10px;
+    bottom: calc(106px + env(safe-area-inset-bottom, 0px));
+  }
+  .hud-signature {
+    padding: 4px 9px;
+    opacity: 0.68;
+  }
+  .hud-signature__prefix {
+    font-size: 9.5px;
+  }
+  .hud-signature__name {
+    font-size: 11px;
+  }
+
+  /* Hide bottom dock & signature cleanly while mobile bottom-sheet CityPanel is open */
+  html.is-panel-open .hud-slot-bottom-center,
+  html.is-panel-open .hud-slot-bottom-right {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-50%) translateY(16px);
+  }
+  html.is-panel-open .hud-slot-bottom-right {
+    transform: translateY(10px);
+  }
+
+  /* Transform CityPanel into sleek mobile Bottom Sheet (3D map stays visible in upper half!) */
+  .hud-slot-right {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    top: auto;
+    width: auto;
+    max-width: none;
+    max-height: 62vh;
+    justify-content: flex-end;
+    transform: translateY(28px);
+  }
+  .hud-slot-right.is-open {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  .city-panel {
+    border-radius: 18px;
+    padding: 10px 14px 14px;
+    gap: 11px;
+    max-height: 62vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .city-panel__sheet-handle {
+    display: block;
+  }
+  .city-panel__title {
+    font-size: 19px;
+  }
+  .ed-weather__temp {
+    font-size: 40px;
+  }
+  .settings-popover {
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    width: min(310px, calc(100vw - 20px));
+    max-height: calc(100dvh - 76px);
+  }
+  .multicam-grid {
+    grid-template-columns: 1fr;
   }
 }
 

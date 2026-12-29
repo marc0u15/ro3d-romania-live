@@ -422,7 +422,7 @@ export class AboutModal {
       </p>
       <div class="about-modal__craft">
         <span class="about-modal__craft-dot" aria-hidden="true"></span>
-        <span>Crafted in Bucharest · ETTI UPB</span>
+        <span>Crafted by gogomarco · Personal Student Project (Bucharest · ETTI UPB)</span>
       </div>
       <div class="about-modal__credits">
         <div class="about-modal__credits-label">OPEN DATA &amp; LIVE SOURCES</div>

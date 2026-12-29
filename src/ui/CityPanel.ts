@@ -163,6 +163,7 @@ export class CityPanel {
     this.currentData = null;
     this.windyCams = [];
     this.mount.classList.remove('is-open');
+    document.documentElement.classList.remove('is-panel-open');
     this.mount.innerHTML = '';
     this.mediaSectionEl = null;
     this.weatherSectionEl = null;
@@ -190,6 +191,12 @@ export class CityPanel {
     const card = document.createElement('section');
     card.className = 'city-panel';
     card.setAttribute('aria-label', `${data.title} live weather and camera`);
+
+    // Subtle mobile bottom-sheet drag handle pill (visible strictly on < 768px)
+    const sheetHandle = document.createElement('div');
+    sheetHandle.className = 'city-panel__sheet-handle';
+    sheetHandle.setAttribute('aria-hidden', 'true');
+    card.append(sheetHandle);
 
     // 1. Header (strictly outside media frame)
     const header = document.createElement('div');
@@ -278,6 +285,7 @@ export class CityPanel {
 
     this.mount.append(card);
     this.mount.classList.add('is-open');
+    document.documentElement.classList.add('is-panel-open');
   }
 
   private async fetchWindyNearby(data: CityPanelData, hasLiveStreams: boolean): Promise<void> {
