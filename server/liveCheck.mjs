@@ -253,11 +253,19 @@ export async function getLiveStreamsStatus(rootDir = process.cwd()) {
         }
       }
 
-      // Guard against cloud datacenter IP consent/bot walls: if 0 of N curated
-      // independent 24/7 webcams verified live, fall back to the curated list.
-      const isFallback = liveIds.length === 0 && streams.length > 0;
+      // Guard against cloud datacenter IP consent/bot walls: if fewer than 40% of
+      // curated independent 24/7 webcams verify live, fall back to the full list
+      // while preserving any auto-resolved channel replacements.
+      const minHealthyCount = Math.ceil(streams.length * 0.4);
+      const isFallback = streams.length > 0 && liveIds.length < minHealthyCount;
       const finalLiveIds = isFallback
-        ? streams.map((s) => s.videoId).filter(Boolean)
+        ? Array.from(
+            new Set(
+              streams
+                .map((s) => replacements[s.videoId] || s.videoId)
+                .filter(Boolean),
+            ),
+          )
         : liveIds;
 
       const payload = {
