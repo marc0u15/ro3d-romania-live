@@ -67,7 +67,13 @@ function bootstrap(): void {
     sound.setAmbientEnabled(s.ambientEnabled);
   }
 
+  function applyAccessibilityAttributes(s: AppSettings): void {
+    document.documentElement.dataset.reduceMotion = String(s.reduceMotion);
+    document.documentElement.dataset.reduceTransparency = String(s.reduceTransparency);
+  }
+
   applyAudioSettings(settings);
+  applyAccessibilityAttributes(settings);
 
   let hud: Hud | null = null;
   let stage: Stage;
@@ -82,6 +88,9 @@ function bootstrap(): void {
       },
       onTransitionVeil: (opacity) => {
         hud?.setTransitionVeil(opacity);
+      },
+      onLoadingProgress: (state) => {
+        hud?.setLoadingProgress(state);
       },
       onHoverChange: (tooltip) => {
         hud?.updateTooltip(tooltip);
@@ -130,6 +139,7 @@ function bootstrap(): void {
     stage.setContourIntensity(s.contourIntensity);
     stage.setWeatherFxEnabled(s.weatherFxEnabled);
     stage.setSeismicEnabled(s.seismicEnabled);
+    stage.setReducedMotion(s.reduceMotion);
     stage.setMoodOverride(s.moodOverride);
   }
 
@@ -191,10 +201,12 @@ function bootstrap(): void {
       settings = { ...next };
       saveSettings(settings);
       applyAudioSettings(settings);
+      applyAccessibilityAttributes(settings);
 
       stage.setContourIntensity(settings.contourIntensity);
       stage.setWeatherFxEnabled(settings.weatherFxEnabled);
       stage.setSeismicEnabled(settings.seismicEnabled);
+      stage.setReducedMotion(settings.reduceMotion);
       if (settings.graphicsQuality !== prevQuality) {
         stage.setGraphicsQuality(settings.graphicsQuality);
       }
@@ -216,6 +228,8 @@ function bootstrap(): void {
     },
   });
 
+  // Apply reduced motion immediately before initial GLB load & camera animation
+  stage.setReducedMotion(settings.reduceMotion);
   stage.start();
   void stage.init().then(() => {
     applyStageSettings(settings);

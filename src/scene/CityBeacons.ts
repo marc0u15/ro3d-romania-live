@@ -27,13 +27,22 @@ export class CityBeacons implements MapLayer {
   private readonly pillarMesh: THREE.InstancedMesh;
   private readonly ringMesh: THREE.InstancedMesh;
 
-  private readonly ringUniforms: { uTime: { value: number }; uDayFactor: { value: number } };
-  private readonly pillarUniforms: { uTime: { value: number }; uDayFactor: { value: number } };
+  private readonly ringUniforms: {
+    uTime: { value: number };
+    uDayFactor: { value: number };
+    uReducedMotion: { value: number };
+  };
+  private readonly pillarUniforms: {
+    uTime: { value: number };
+    uDayFactor: { value: number };
+    uReducedMotion: { value: number };
+  };
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   private readonly cityNightGlow: Float32Array;
   private centerDayFactor = 0;
   private live247Only = false;
+  private reducedMotion = false;
   private hoveredIndex = -1;
   private selectedIndex = -1;
   private readonly dummy = new THREE.Object3D();
@@ -79,7 +88,7 @@ export class CityBeacons implements MapLayer {
     // Subtle vertical light stem (NormalBlending so terracotta stays crisp on alabaster AND glows softly at night)
     const pillarGeom = new THREE.CylinderGeometry(0.005, 0.024, 0.34, 10, 1, true);
     pillarGeom.translate(0, 0.17, 0);
-    this.pillarUniforms = { uTime: { value: 0 }, uDayFactor: { value: 0 } };
+    this.pillarUniforms = { uTime: { value: 0 }, uDayFactor: { value: 0 }, uReducedMotion: { value: 0 } };
     const pillarMat = new THREE.ShaderMaterial({
       uniforms: this.pillarUniforms,
       transparent: true,
@@ -103,11 +112,12 @@ export class CityBeacons implements MapLayer {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform float uDayFactor;
+        uniform float uReducedMotion;
         varying vec2 vUv;
         varying vec3 vInstanceCol;
         void main() {
           float vertical = pow(1.0 - vUv.y, 1.85) * smoothstep(0.0, 0.08, vUv.y);
-          float shimmer = 0.90 + 0.10 * sin(uTime * 2.0 - vUv.y * 4.5);
+          float shimmer = mix(0.90 + 0.10 * sin(uTime * 2.0 - vUv.y * 4.5), 0.96, uReducedMotion);
           float gain = mix(1.32, 0.95, uDayFactor);
           float alphaScale = mix(0.58, 0.42, uDayFactor);
           gl_FragColor = vec4(vInstanceCol * gain, vertical * shimmer * alphaScale);
@@ -127,7 +137,7 @@ export class CityBeacons implements MapLayer {
     }
     ringGeom.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
 
-    this.ringUniforms = { uTime: { value: 0 }, uDayFactor: { value: 0 } };
+    this.ringUniforms = { uTime: { value: 0 }, uDayFactor: { value: 0 }, uReducedMotion: { value: 0 } };
     const ringMat = new THREE.ShaderMaterial({
       uniforms: this.ringUniforms,
       transparent: true,
@@ -153,6 +163,7 @@ export class CityBeacons implements MapLayer {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform float uDayFactor;
+        uniform float uReducedMotion;
         varying vec2 vUv;
         varying float vPhase;
         varying vec3 vInstanceCol;
@@ -166,7 +177,7 @@ export class CityBeacons implements MapLayer {
 
           float waveT = fract(uTime * 0.38 + vPhase);
           float pulseR = mix(0.22, 0.96, waveT);
-          float pulseRing = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * mix(0.76, 0.52, uDayFactor);
+          float pulseRing = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * mix(0.76, 0.52, uDayFactor) * (1.0 - uReducedMotion);
 
           float alpha = clamp(baseRing + coreGlow + pulseRing, 0.0, 1.0);
           float gain = mix(1.30, 0.96, uDayFactor);
@@ -235,6 +246,13 @@ export class CityBeacons implements MapLayer {
     this.live247Only = enabled;
   }
 
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotion = enabled;
+    const val = enabled ? 1.0 : 0.0;
+    this.ringUniforms.uReducedMotion.value = val;
+    this.pillarUniforms.uReducedMotion.value = val;
+  }
+
   public update(_dt: number, elapsedSec: number): void {
     this.ringUniforms.uTime.value = elapsedSec;
     this.pillarUniforms.uTime.value = elapsedSec;
@@ -262,7 +280,7 @@ export class CityBeacons implements MapLayer {
       const solarScale = 0.86 + 0.18 * nightGlow;
       const emphasis = (isSelected ? 1.46 : isHovered ? 1.34 : 1.0) * heroBoost * solarScale;
 
-      const bob = isDimmedByFilter ? 0 : Math.sin(elapsedSec * 1.9 + i * 0.85) * 0.008;
+      const bob = isDimmedByFilter || this.reducedMotion ? 0 : Math.sin(elapsedSec * 1.9 + i * 0.85) * 0.008;
 
       // Core orb: crisp matte terracotta pin in Daylight Ceramic -> warm lantern-amber HDR glow at Midnight
       this.dummy.position.set(position.x, position.y + (isDimmedByFilter ? 0.032 : 0.056) + bob, position.z);

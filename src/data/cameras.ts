@@ -167,7 +167,7 @@ export function getMultiCamWallStreams(): VerifiedYouTubeCam[] {
 export function getYouTubeEmbedUrl(videoId: string, autoplay = false, mute = false): string {
   const auto = autoplay ? '1' : '0';
   const muteParam = mute ? '&mute=1' : '';
-  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${auto}${muteParam}&rel=0&modestbranding=1`;
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${auto}${muteParam}&playsinline=1&rel=0&modestbranding=1`;
 }
 
 export function getYouTubeThumbnailUrl(videoId: string): string {

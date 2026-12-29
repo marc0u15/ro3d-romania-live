@@ -76,10 +76,17 @@ export interface CityLodHudState {
   sectors: ProjectedSectorLabel[];
 }
 
+export interface LoadingProgressState {
+  visible: boolean;
+  label: string;
+  percent: number;
+}
+
 export interface StageCallbacks {
   onModeChange?: (mode: SceneMode, cityConfig: City3DConfig | null) => void;
   onCitySubViewChange?: (subView: CitySubView) => void;
   onTransitionVeil?: (opacity: number) => void;
+  onLoadingProgress?: (state: LoadingProgressState) => void;
   onHoverChange?: (tooltip: HoverTooltipState | null) => void;
   onSelectCityChange?: (city: RomanianCity | null, weather: CityWeather | undefined) => void;
   onSelectSectorChange?: (sector: CitySectorLabel | null, weather: CityWeather | undefined) => void;
@@ -141,6 +148,7 @@ export class Stage {
 
   private isLiveSolar = true;
   private live247Only = false;
+  private reducedMotion = false;
   private moodOverride: MoodOverride = 'auto';
   private graphicsQuality: GraphicsQuality = 'auto';
   private solarState: SolarState;
@@ -255,10 +263,27 @@ export class Stage {
   }
 
   public async init(): Promise<void> {
-    const terrainMesh = await this.romaniaMap.load(this.sceneBgColor.getHex(), FOG_DENSITY);
+    this.callbacks.onLoadingProgress?.({
+      visible: true,
+      label: 'Loading Romania relief…',
+      percent: 4,
+    });
+    const terrainMesh = await this.romaniaMap.load(
+      this.sceneBgColor.getHex(),
+      FOG_DENSITY,
+      (ratio) => {
+        if (this.isDisposed) return;
+        this.callbacks.onLoadingProgress?.({
+          visible: true,
+          label: 'Loading Romania relief…',
+          percent: Math.round(ratio * 100),
+        });
+      },
+    );
     if (this.isDisposed) return;
 
     this.cityBeacons = new CityBeacons(ROMANIAN_CITIES, terrainMesh);
+    this.cityBeacons.setReducedMotion(this.reducedMotion);
     this.scene.add(this.cityBeacons.group);
     this.registerCountryLayer(this.cityBeacons);
 
@@ -269,6 +294,7 @@ export class Stage {
 
     this.seismicLayer = new SeismicLayer(terrainMesh);
     this.seismicLayer.setUserEnabled(this.seismicEnabled);
+    this.seismicLayer.setReducedMotion(this.reducedMotion);
     this.scene.add(this.seismicLayer.group);
     this.registerCountryLayer(this.seismicLayer);
     if (this.seismicEnabled) {
@@ -276,6 +302,11 @@ export class Stage {
     }
 
     this.applySolarState(this.solarState);
+    this.callbacks.onLoadingProgress?.({
+      visible: false,
+      label: 'Loading Romania relief…',
+      percent: 100,
+    });
 
     this.liveClockTimerId = window.setInterval(() => {
       if (this.isLiveSolar && !this.isDisposed) {
@@ -431,6 +462,16 @@ export class Stage {
     this.cityBeacons?.setLive247Only(enabled);
   }
 
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotion = enabled;
+    this.cameraController.setReducedMotion(enabled);
+    this.cityBeacons?.setReducedMotion(enabled);
+    this.seismicLayer?.setReducedMotion(enabled);
+    for (const cs of this.cityScenes.values()) {
+      cs.setReducedMotion(enabled);
+    }
+  }
+
   public enterBucuresti3D(): void {
     const buc = ROMANIAN_CITIES.find((c) => c.id === 'bucuresti');
     if (buc) {
@@ -516,6 +557,7 @@ export class Stage {
     const sceneInstance = new CityScene(config);
     sceneInstance.setFogColor(this.sceneBgColor);
     sceneInstance.setSolarState(this.solarState);
+    sceneInstance.setReducedMotion(this.reducedMotion);
     this.scene.add(sceneInstance.group);
     this.cityScenes.set(citySlug, sceneInstance);
     return sceneInstance;
@@ -599,17 +641,42 @@ export class Stage {
     // Do NOT open the Country CityPanel when diving into 3D București overview
     this.callbacks.onSelectCityChange?.(null, undefined);
 
-    const baseLoadTask = cityScene.ensureBaseLoaded(this.sceneBgColor.getHex(), FOG_DENSITY);
+    const showBaseProgress = !cityScene.isBaseReady();
+    const baseLabel = `Loading 3D ${city.name}…`;
+    if (showBaseProgress) {
+      this.callbacks.onLoadingProgress?.({ visible: true, label: baseLabel, percent: 5 });
+    }
+    const baseLoadTask = cityScene
+      .ensureBaseLoaded(
+        this.sceneBgColor.getHex(),
+        FOG_DENSITY,
+        showBaseProgress
+          ? (ratio) => {
+              if (this.isDisposed) return;
+              this.callbacks.onLoadingProgress?.({
+                visible: true,
+                label: baseLabel,
+                percent: Math.round(ratio * 100),
+              });
+            }
+          : undefined,
+      )
+      .finally(() => {
+        if (showBaseProgress && !this.isDisposed) {
+          this.callbacks.onLoadingProgress?.({ visible: false, label: baseLabel, percent: 100 });
+        }
+      });
 
     const diveTarget = new THREE.Vector3(record.position.x, record.position.y + 0.05, record.position.z);
     const divePos = new THREE.Vector3(record.position.x + 0.25, record.position.y + 1.45, record.position.z + 1.85);
     const flyTask = this.cameraController.flyTo(divePos, diveTarget, 850);
 
+    const veilDelay = this.reducedMotion ? 90 : 620;
     window.setTimeout(() => {
       if (!this.isDisposed && this.isTransitioning) {
         this.callbacks.onTransitionVeil?.(0.88);
       }
-    }, 620);
+    }, veilDelay);
 
     await Promise.all([flyTask, baseLoadTask]);
     if (this.isDisposed) return;
@@ -671,15 +738,8 @@ export class Stage {
     const sector = this.activeCityScene.config.sectors.find((s) => s.id === sectorId);
     if (!sector) return;
 
-    if (sector.detailChunkId) {
-      await this.activeCityScene.ensureDetailChunkLoaded(
-        sector.detailChunkId,
-        this.sceneBgColor.getHex(),
-        FOG_DENSITY,
-      );
-      if (this.isDisposed) return;
-    }
-
+    // Emit panel selection synchronously inside the user gesture BEFORE awaiting any lazy GLB chunk
+    // so mobile Safari/Chrome allow immediate muted autoplay on verified 24/7 YouTube streams.
     this.selectedSectorId = sector.id;
     this.selectedZoneId = null;
     this.activeCityScene.setSelectedZone(-1);
@@ -691,6 +751,31 @@ export class Stage {
     const bucWeather = this.weatherMap.get(this.activeCityScene.config.id);
     this.callbacks.onSelectZoneChange?.(null, undefined);
     this.callbacks.onSelectSectorChange?.(sector, bucWeather);
+
+    if (sector.detailChunkId && !this.activeCityScene.isDetailChunkLoaded(sector.detailChunkId)) {
+      const chunkLabel = `Loading ${sector.name} 3D detail…`;
+      this.callbacks.onLoadingProgress?.({ visible: true, label: chunkLabel, percent: 5 });
+      try {
+        await this.activeCityScene.ensureDetailChunkLoaded(
+          sector.detailChunkId,
+          this.sceneBgColor.getHex(),
+          FOG_DENSITY,
+          (ratio) => {
+            if (this.isDisposed) return;
+            this.callbacks.onLoadingProgress?.({
+              visible: true,
+              label: chunkLabel,
+              percent: Math.round(ratio * 100),
+            });
+          },
+        );
+      } finally {
+        if (!this.isDisposed) {
+          this.callbacks.onLoadingProgress?.({ visible: false, label: chunkLabel, percent: 100 });
+        }
+      }
+      if (this.isDisposed) return;
+    }
 
     const pos = new THREE.Vector3(
       sector.focusCameraPos.x,
@@ -815,15 +900,7 @@ export class Stage {
     const rec = this.activeCityScene.getZoneRecordById(zoneId);
     if (!rec) return;
 
-    if (rec.zone.chunk !== 'central') {
-      await this.activeCityScene.ensureDetailChunkLoaded(
-        rec.zone.chunk,
-        this.sceneBgColor.getHex(),
-        FOG_DENSITY,
-      );
-      if (this.isDisposed) return;
-    }
-
+    // Emit panel selection synchronously inside the click/tap gesture for mobile iframe autoplay
     const sectorSlug = rec.zone.sector.toLowerCase().replace(/\s+/g, '-');
     syncUrlHash(sectorSlug);
 
@@ -836,6 +913,31 @@ export class Stage {
 
     const bucWeather = this.weatherMap.get(this.activeCityScene.config.id);
     this.callbacks.onSelectZoneChange?.(rec.zone, bucWeather);
+
+    if (rec.zone.chunk !== 'central' && !this.activeCityScene.isDetailChunkLoaded(rec.zone.chunk)) {
+      const chunkLabel = `Loading ${rec.zone.sector} 3D detail…`;
+      this.callbacks.onLoadingProgress?.({ visible: true, label: chunkLabel, percent: 5 });
+      try {
+        await this.activeCityScene.ensureDetailChunkLoaded(
+          rec.zone.chunk,
+          this.sceneBgColor.getHex(),
+          FOG_DENSITY,
+          (ratio) => {
+            if (this.isDisposed) return;
+            this.callbacks.onLoadingProgress?.({
+              visible: true,
+              label: chunkLabel,
+              percent: Math.round(ratio * 100),
+            });
+          },
+        );
+      } finally {
+        if (!this.isDisposed) {
+          this.callbacks.onLoadingProgress?.({ visible: false, label: chunkLabel, percent: 100 });
+        }
+      }
+      if (this.isDisposed) return;
+    }
 
     const off = rec.zone.cameraOffset;
     const target = new THREE.Vector3(rec.position.x, rec.position.y * 0.45, rec.position.z);

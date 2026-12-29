@@ -49,6 +49,7 @@ export class CameraController {
   public readonly controls: OrbitControls;
 
   private activeFly: FlyTransition | null = null;
+  private reducedMotion = false;
   private readonly onControlStart: () => void;
 
   constructor(domElement: HTMLElement, width: number, height: number) {
@@ -77,12 +78,17 @@ export class CameraController {
     this.controls.addEventListener('start', this.onControlStart);
   }
 
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotion = enabled;
+  }
+
   public flyTo(
     position: THREE.Vector3,
     target: THREE.Vector3,
     durationMs = 1100,
   ): Promise<void> {
     this.cancelFlyTo();
+    const effectiveDuration = this.reducedMotion ? Math.min(durationMs, 180) : durationMs;
 
     return new Promise<void>((resolve) => {
       this.activeFly = {
@@ -91,7 +97,7 @@ export class CameraController {
         startTarget: this.controls.target.clone(),
         endTarget: target.clone(),
         startTime: performance.now(),
-        durationMs: Math.max(durationMs, 1),
+        durationMs: Math.max(effectiveDuration, 1),
         resolve,
       };
     });

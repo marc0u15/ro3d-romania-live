@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { SolarState } from './SolarLight';
 
 const RELIEF_MODEL_URL = '/models/romania_relief.glb';
+const RELIEF_EXPECTED_BYTES = 1_210_676;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
@@ -64,9 +65,21 @@ export class RomaniaMap {
     this.group.name = 'RomaniaReliefRoot';
   }
 
-  public async load(fogColor: number, fogDensity: number): Promise<THREE.Mesh> {
+  public async load(
+    fogColor: number,
+    fogDensity: number,
+    onProgress?: (ratio01: number) => void,
+  ): Promise<THREE.Mesh> {
     const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(RELIEF_MODEL_URL);
+    onProgress?.(0.04);
+    const gltf = await loader.loadAsync(RELIEF_MODEL_URL, (event) => {
+      if (!onProgress) return;
+      const denom =
+        event.lengthComputable && event.total > 0 ? event.total : RELIEF_EXPECTED_BYTES;
+      const rawRatio = event.loaded / Math.max(denom, 1);
+      onProgress(Math.max(0.04, Math.min(0.98, rawRatio)));
+    });
+    onProgress?.(1.0);
 
     const terrainMat = this.createTerrainContourMaterial(fogColor, fogDensity);
     const plinthMat = new THREE.MeshStandardMaterial({

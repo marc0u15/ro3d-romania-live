@@ -11,9 +11,23 @@ export interface AppSettings {
   weatherFxEnabled: boolean;
   seismicEnabled: boolean;
   contourIntensity: number; // 0..100
+  reduceMotion: boolean;
+  reduceTransparency: boolean;
 }
 
 const STORAGE_KEY = 'ro3d_romania_live_settings_v1';
+
+function detectSystemReducedMotion(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  } catch {
+    return false;
+  }
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   muted: false,
@@ -25,12 +39,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   weatherFxEnabled: true,
   seismicEnabled: false,
   contourIntensity: 75,
+  reduceMotion: false,
+  reduceTransparency: false,
 };
 
 export function loadSettings(): AppSettings {
+  const systemReduceMotion = detectSystemReducedMotion();
+  const baseDefaults: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    reduceMotion: systemReduceMotion,
+  };
+
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return baseDefaults;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
 
     const mood: MoodOverride =
@@ -39,44 +61,50 @@ export function loadSettings(): AppSettings {
       parsed.moodOverride === 'night' ||
       parsed.moodOverride === 'auto'
         ? parsed.moodOverride
-        : DEFAULT_SETTINGS.moodOverride;
+        : baseDefaults.moodOverride;
 
     const quality: GraphicsQuality =
       parsed.graphicsQuality === 'high' ||
       parsed.graphicsQuality === 'performance' ||
       parsed.graphicsQuality === 'auto'
         ? parsed.graphicsQuality
-        : DEFAULT_SETTINGS.graphicsQuality;
+        : baseDefaults.graphicsQuality;
 
     return {
-      muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+      muted: typeof parsed.muted === 'boolean' ? parsed.muted : baseDefaults.muted,
       volume:
         typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
           ? Math.max(0, Math.min(100, Math.round(parsed.volume)))
-          : DEFAULT_SETTINGS.volume,
+          : baseDefaults.volume,
       sfxEnabled:
-        typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : DEFAULT_SETTINGS.sfxEnabled,
+        typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : baseDefaults.sfxEnabled,
       ambientEnabled:
         typeof parsed.ambientEnabled === 'boolean'
           ? parsed.ambientEnabled
-          : DEFAULT_SETTINGS.ambientEnabled,
+          : baseDefaults.ambientEnabled,
       moodOverride: mood,
       graphicsQuality: quality,
       weatherFxEnabled:
         typeof parsed.weatherFxEnabled === 'boolean'
           ? parsed.weatherFxEnabled
-          : DEFAULT_SETTINGS.weatherFxEnabled,
+          : baseDefaults.weatherFxEnabled,
       seismicEnabled:
         typeof parsed.seismicEnabled === 'boolean'
           ? parsed.seismicEnabled
-          : DEFAULT_SETTINGS.seismicEnabled,
+          : baseDefaults.seismicEnabled,
       contourIntensity:
         typeof parsed.contourIntensity === 'number' && Number.isFinite(parsed.contourIntensity)
           ? Math.max(0, Math.min(100, Math.round(parsed.contourIntensity)))
-          : DEFAULT_SETTINGS.contourIntensity,
+          : baseDefaults.contourIntensity,
+      reduceMotion:
+        typeof parsed.reduceMotion === 'boolean' ? parsed.reduceMotion : systemReduceMotion,
+      reduceTransparency:
+        typeof parsed.reduceTransparency === 'boolean'
+          ? parsed.reduceTransparency
+          : baseDefaults.reduceTransparency,
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return baseDefaults;
   }
 }
 

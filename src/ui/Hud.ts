@@ -18,6 +18,7 @@ import type {
   CityLodHudState,
   CitySubView,
   HoverTooltipState,
+  LoadingProgressState,
   SceneMode,
 } from '../scene/Stage';
 import {
@@ -122,6 +123,11 @@ export class Hud {
   private sectorLayerEl: HTMLDivElement | null = null;
   private readonly sectorEls = new Map<string, HTMLButtonElement>();
   private transitionVeilEl: HTMLDivElement | null = null;
+  private loadingPillEl: HTMLDivElement | null = null;
+  private loadingLabelEl: HTMLSpanElement | null = null;
+  private loadingPctEl: HTMLSpanElement | null = null;
+  private loadingFillEl: HTMLDivElement | null = null;
+  private loadingHideTimerId: number | null = null;
 
   private readonly quickCityButtons = new Map<string, HTMLButtonElement>();
   private readonly sectorPillButtons = new Map<string, HTMLButtonElement>();
@@ -163,6 +169,41 @@ export class Hud {
     veil.className = 'hud-transition-veil';
     veil.setAttribute('aria-hidden', 'true');
     this.transitionVeilEl = veil;
+
+    // Determinate editorial GLB loading progress pill (initial boot + lazy 3D city transitions)
+    const loadingPill = document.createElement('div');
+    loadingPill.className = 'hud-loading-pill';
+    loadingPill.setAttribute('role', 'progressbar');
+    loadingPill.setAttribute('aria-valuemin', '0');
+    loadingPill.setAttribute('aria-valuemax', '100');
+    loadingPill.setAttribute('aria-valuenow', '0');
+    loadingPill.setAttribute('aria-live', 'polite');
+
+    const loadingMeta = document.createElement('div');
+    loadingMeta.className = 'hud-loading-pill__meta';
+
+    const loadingLabel = document.createElement('span');
+    loadingLabel.className = 'hud-loading-pill__label';
+    loadingLabel.textContent = 'Loading Romania relief…';
+
+    const loadingPct = document.createElement('span');
+    loadingPct.className = 'hud-loading-pill__pct';
+    loadingPct.textContent = '0%';
+
+    loadingMeta.append(loadingLabel, loadingPct);
+
+    const loadingTrack = document.createElement('div');
+    loadingTrack.className = 'hud-loading-pill__track';
+
+    const loadingFill = document.createElement('div');
+    loadingFill.className = 'hud-loading-pill__fill';
+    loadingTrack.append(loadingFill);
+
+    loadingPill.append(loadingMeta, loadingTrack);
+    this.loadingPillEl = loadingPill;
+    this.loadingLabelEl = loadingLabel;
+    this.loadingPctEl = loadingPct;
+    this.loadingFillEl = loadingFill;
 
     // Interactive floating OSM Sector 1–6 label buttons (3D București overview)
     const sectorLayer = document.createElement('div');
@@ -650,6 +691,7 @@ export class Hud {
 
     this.root.append(
       veil,
+      loadingPill,
       sectorLayer,
       slotTopLeft,
       slotTopRight,
@@ -1158,6 +1200,33 @@ export class Hud {
     this.transitionVeilEl.style.opacity = opacity.toFixed(3);
   }
 
+  public setLoadingProgress(state: LoadingProgressState): void {
+    if (!this.loadingPillEl || !this.loadingLabelEl || !this.loadingPctEl || !this.loadingFillEl) {
+      return;
+    }
+    const clamped = Math.max(0, Math.min(100, Math.round(state.percent)));
+    this.loadingLabelEl.textContent = state.label;
+    this.loadingPctEl.textContent = `${clamped}%`;
+    this.loadingFillEl.style.width = `${clamped}%`;
+    this.loadingPillEl.setAttribute('aria-valuenow', String(clamped));
+    this.loadingPillEl.setAttribute('aria-label', `${state.label} ${clamped}%`);
+
+    if (this.loadingHideTimerId !== null) {
+      window.clearTimeout(this.loadingHideTimerId);
+      this.loadingHideTimerId = null;
+    }
+
+    if (state.visible) {
+      this.loadingPillEl.classList.add('is-visible');
+    } else {
+      const holdMs = this.currentSettings.reduceMotion ? 40 : 190;
+      this.loadingHideTimerId = window.setTimeout(() => {
+        this.loadingPillEl?.classList.remove('is-visible');
+        this.loadingHideTimerId = null;
+      }, holdMs);
+    }
+  }
+
   public setSelectedCity(city: RomanianCity | null, weather: CityWeather | undefined): void {
     for (const [id, btn] of this.quickCityButtons) {
       const active = city !== null && id === city.id;
@@ -1431,6 +1500,10 @@ export class Hud {
     if (this.shareResetTimeoutId !== null) {
       window.clearTimeout(this.shareResetTimeoutId);
       this.shareResetTimeoutId = null;
+    }
+    if (this.loadingHideTimerId !== null) {
+      window.clearTimeout(this.loadingHideTimerId);
+      this.loadingHideTimerId = null;
     }
     this.cityPanel?.dispose();
     this.multiCamWall?.dispose();

@@ -4,6 +4,11 @@ import type { City3DConfig, CityCameraZone } from '../data/types';
 import type { SolarState } from './SolarLight';
 import type { WindyWebcam } from '../services/webcams';
 
+const EXPECTED_GLB_BYTES: Record<string, number> = {
+  '/models/city_bucuresti.glb': 1_274_408,
+  '/models/city_bucuresti_s6.glb': 864_852,
+};
+
 export interface CityZonePinRecord {
   index: number;
   zone: CityCameraZone;
@@ -130,13 +135,16 @@ export class CityScene {
     uTime: { value: 0 },
     uLodOpacity: { value: 0 },
     uDayFactor: { value: 0 },
+    uReducedMotion: { value: 0 },
   };
   private pinPillarUniforms = {
     uTime: { value: 0 },
     uLodOpacity: { value: 0 },
     uDayFactor: { value: 0 },
+    uReducedMotion: { value: 0 },
   };
   private pinCoreMat: THREE.MeshBasicMaterial | null = null;
+  private reducedMotion = false;
 
   private duskFactor = 0;
   private dayFactor = 0;
@@ -346,11 +354,38 @@ export class CityScene {
     mats.landmarkGlassMat.emissiveIntensity = THREE.MathUtils.lerp(1.05, 0.0, day);
   }
 
-  public ensureBaseLoaded(fogColor: number, fogDensity: number): Promise<void> {
-    if (this.isBaseLoaded) return Promise.resolve();
+  public setReducedMotion(enabled: boolean): void {
+    this.reducedMotion = enabled;
+    const val = enabled ? 1.0 : 0.0;
+    this.pinRingUniforms.uReducedMotion.value = val;
+    this.pinPillarUniforms.uReducedMotion.value = val;
+  }
+
+  public isBaseReady(): boolean {
+    return this.isBaseLoaded;
+  }
+
+  public isDetailChunkLoaded(chunkId: string): boolean {
+    return this.loadedChunks.has(chunkId);
+  }
+
+  public ensureBaseLoaded(
+    fogColor: number,
+    fogDensity: number,
+    onProgress?: (ratio01: number) => void,
+  ): Promise<void> {
+    if (this.isBaseLoaded) {
+      onProgress?.(1.0);
+      return Promise.resolve();
+    }
     if (this.baseLoadPromise) return this.baseLoadPromise;
 
-    this.baseLoadPromise = this.loadGlbIntoGroup(this.config.baseModelUrl, fogColor, fogDensity).then(() => {
+    this.baseLoadPromise = this.loadGlbIntoGroup(
+      this.config.baseModelUrl,
+      fogColor,
+      fogDensity,
+      onProgress,
+    ).then(() => {
       if (this.zoneRecords.length === 0) {
         this.buildCameraZonePins();
       }
@@ -367,15 +402,19 @@ export class CityScene {
     chunkId: string,
     fogColor: number,
     fogDensity: number,
+    onProgress?: (ratio01: number) => void,
   ): Promise<void> {
-    if (this.loadedChunks.has(chunkId)) return Promise.resolve();
+    if (this.loadedChunks.has(chunkId)) {
+      onProgress?.(1.0);
+      return Promise.resolve();
+    }
     const existing = this.chunkLoadPromises.get(chunkId);
     if (existing) return existing;
 
     const chunk = this.config.detailChunks.find((c) => c.id === chunkId);
     if (!chunk) return Promise.resolve();
 
-    const task = this.loadGlbIntoGroup(chunk.url, fogColor, fogDensity).then(() => {
+    const task = this.loadGlbIntoGroup(chunk.url, fogColor, fogDensity, onProgress).then(() => {
       this.loadedChunks.add(chunkId);
       this.group.updateMatrixWorld(true);
     });
@@ -383,9 +422,15 @@ export class CityScene {
     return task;
   }
 
-  public ensureAllDetailChunksLoaded(fogColor: number, fogDensity: number): Promise<void[]> {
+  public ensureAllDetailChunksLoaded(
+    fogColor: number,
+    fogDensity: number,
+    onProgress?: (ratio01: number) => void,
+  ): Promise<void[]> {
     return Promise.all(
-      this.config.detailChunks.map((c) => this.ensureDetailChunkLoaded(c.id, fogColor, fogDensity)),
+      this.config.detailChunks.map((c) =>
+        this.ensureDetailChunkLoaded(c.id, fogColor, fogDensity, onProgress),
+      ),
     );
   }
 
@@ -393,9 +438,18 @@ export class CityScene {
     url: string,
     fogColor: number,
     fogDensity: number,
+    onProgress?: (ratio01: number) => void,
   ): Promise<void> {
     const mats = this.ensureSharedMaterials(fogColor, fogDensity);
-    const gltf = await this.loader.loadAsync(url);
+    const expectedBytes = EXPECTED_GLB_BYTES[url] ?? 1_100_000;
+    onProgress?.(0.05);
+    const gltf = await this.loader.loadAsync(url, (event) => {
+      if (!onProgress) return;
+      const denom = event.lengthComputable && event.total > 0 ? event.total : expectedBytes;
+      const rawRatio = event.loaded / Math.max(denom, 1);
+      onProgress(Math.max(0.05, Math.min(0.98, rawRatio)));
+    });
+    onProgress?.(1.0);
 
     gltf.scene.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
@@ -624,11 +678,12 @@ export class CityScene {
         uniform float uTime;
         uniform float uLodOpacity;
         uniform float uDayFactor;
+        uniform float uReducedMotion;
         varying vec2 vUv;
         varying vec3 vInstanceCol;
         void main() {
           float fade = pow(1.0 - vUv.y, 1.4) * smoothstep(0.0, 0.08, vUv.y);
-          float pulse = 0.88 + 0.12 * sin(uTime * 2.4 - vUv.y * 5.5);
+          float pulse = mix(0.88 + 0.12 * sin(uTime * 2.4 - vUv.y * 5.5), 0.96, uReducedMotion);
           float gain = mix(1.32, 0.96, uDayFactor);
           gl_FragColor = vec4(vInstanceCol * gain, fade * pulse * mix(0.68, 0.52, uDayFactor) * uLodOpacity);
         }
@@ -671,6 +726,7 @@ export class CityScene {
         uniform float uTime;
         uniform float uLodOpacity;
         uniform float uDayFactor;
+        uniform float uReducedMotion;
         varying vec2 vUv;
         varying float vPhase;
         varying vec3 vInstanceCol;
@@ -681,7 +737,7 @@ export class CityScene {
           float inner = smoothstep(0.26, 0.19, abs(r - 0.24)) * 0.58;
           float waveT = fract(uTime * 0.45 + vPhase);
           float pulseR = mix(0.22, 0.96, waveT);
-          float wave = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * 0.85;
+          float wave = smoothstep(0.09, 0.0, abs(r - pulseR)) * (1.0 - waveT) * 0.85 * (1.0 - uReducedMotion);
           float gain = mix(1.36, 0.96, uDayFactor);
           gl_FragColor = vec4(vInstanceCol * gain, clamp(inner + wave, 0.0, 1.0) * mix(0.82, 0.68, uDayFactor) * uLodOpacity);
         }
@@ -880,10 +936,10 @@ export class CityScene {
       const isSelected = i === this.selectedZoneIndex;
       const isS6 = zone.sector === 'Sector 6';
       const emphasis = (isSelected ? 1.38 : isHovered ? 1.26 : 1.0) * lodScale;
-      const bob = Math.sin(elapsedSec * 2.2 + i * 1.1) * 0.016;
+      const bob = this.reducedMotion ? 0 : Math.sin(elapsedSec * 2.2 + i * 1.1) * 0.016;
 
       this.dummy.position.set(position.x, position.y + 0.16 + bob, position.z);
-      this.dummy.rotation.set(0, elapsedSec * 0.8 + i, 0);
+      this.dummy.rotation.set(0, this.reducedMotion ? 0 : elapsedSec * 0.8 + i, 0);
       this.dummy.scale.setScalar(emphasis);
       this.dummy.updateMatrix();
       this.pinCoreMesh.setMatrixAt(i, this.dummy.matrix);
@@ -966,7 +1022,7 @@ export class CityScene {
         const isHov = i === this.hoveredWindyCamIndex;
         const isSel = i === this.selectedWindyCamIndex;
         const scale = isSel ? 1.42 : isHov ? 1.28 : 1.0;
-        const bob = Math.sin(elapsedSec * 2.0 + i * 1.4) * 0.014;
+        const bob = this.reducedMotion ? 0 : Math.sin(elapsedSec * 2.0 + i * 1.4) * 0.014;
 
         this.dummy.position.set(position.x, position.y + 0.12 + bob, position.z);
         this.dummy.rotation.set(0, 0, 0);

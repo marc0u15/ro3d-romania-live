@@ -29,6 +29,7 @@ export class SeismicLayer implements MapLayer {
     uTime: { value: 0 },
     uOpacity: { value: 0 },
     uDayFactor: { value: 0 },
+    uReducedMotion: { value: 0 },
   };
   private coreMat: THREE.MeshBasicMaterial | null = null;
 
@@ -74,6 +75,10 @@ export class SeismicLayer implements MapLayer {
   public setSolarState(solar: SolarState): void {
     const t = Math.min(Math.max((solar.centerSunElevDeg - 0.5) / 8.0, 0), 1);
     this.ringUniforms.uDayFactor.value = t * t * (3 - 2 * t);
+  }
+
+  public setReducedMotion(enabled: boolean): void {
+    this.ringUniforms.uReducedMotion.value = enabled ? 1.0 : 0.0;
   }
 
   public applyEvents(events: readonly SeismicEvent[]): void {
@@ -150,6 +155,7 @@ export class SeismicLayer implements MapLayer {
         uniform float uTime;
         uniform float uOpacity;
         uniform float uDayFactor;
+        uniform float uReducedMotion;
         varying vec2 vUv;
         varying float vPhase;
         varying vec3 vInstanceCol;
@@ -167,9 +173,11 @@ export class SeismicLayer implements MapLayer {
 
           float ring1 = smoothstep(0.08, 0.0, abs(r - r1)) * (1.0 - wave1T);
           float ring2 = smoothstep(0.075, 0.0, abs(r - r2)) * (1.0 - wave2T) * 0.72;
+          float staticRing = smoothstep(0.07, 0.0, abs(r - 0.48)) * 0.65 + smoothstep(0.06, 0.0, abs(r - 0.80)) * 0.34;
           float centerDot = smoothstep(0.18, 0.08, r) * 0.42;
 
-          float alpha = clamp(ring1 + ring2 + centerDot, 0.0, 1.0) * uOpacity * mix(0.88, 0.78, uDayFactor);
+          float waves = mix(ring1 + ring2, staticRing, uReducedMotion);
+          float alpha = clamp(waves + centerDot, 0.0, 1.0) * uOpacity * mix(0.88, 0.78, uDayFactor);
           float gain = mix(1.34, 0.96, uDayFactor);
           gl_FragColor = vec4(vInstanceCol * gain, alpha);
         }

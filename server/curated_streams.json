@@ -9,6 +9,7 @@
     "locationLabel": "București · Sector 1 (Piața George Enescu)",
     "provider": "Caught on Camera 24/7",
     "videoId": "2HyR_MyWmGE",
+    "channelId": "UCE5jk2omKe23EUKPJtHlzEg",
     "channelHandle": "@CaughtOnCam12",
     "matchKeywords": ["athenee", "victoriei"]
   },
@@ -22,8 +23,9 @@
     "locationLabel": "București · Sector 1",
     "provider": "Caught on Camera 24/7",
     "videoId": "arGCq4rwvLM",
+    "channelId": "UCE5jk2omKe23EUKPJtHlzEg",
     "channelHandle": "@CaughtOnCam12",
-    "matchKeywords": ["victoriei"]
+    "matchKeywords": ["victoriei", "city cam"]
   },
   {
     "id": "cam-buc-obor",
@@ -34,6 +36,7 @@
     "locationLabel": "București · Sector 2",
     "provider": "Caught on Camera 24/7",
     "videoId": "ZV8Z4m_8tYo",
+    "channelId": "UCE5jk2omKe23EUKPJtHlzEg",
     "channelHandle": "@CaughtOnCam12",
     "matchKeywords": ["obor"]
   },
@@ -45,6 +48,7 @@
     "locationLabel": "Cluj-Napoca · Transilvania",
     "provider": "Primăria Cluj-Napoca",
     "videoId": "LwVRtycuJaU",
+    "channelId": "UCXiNLLoL40fRYiuAHg1oMNw",
     "channelHandle": "@primariaclujnapoca_info",
     "matchKeywords": ["unirii", "cluj"]
   },
@@ -56,6 +60,7 @@
     "locationLabel": "Cluj-Napoca · Transilvania",
     "provider": "Primăria Cluj-Napoca",
     "videoId": "MMHk1MFS4I8",
+    "channelId": "UCXiNLLoL40fRYiuAHg1oMNw",
     "channelHandle": "@primariaclujnapoca_info",
     "matchKeywords": ["blaga", "cluj"]
   },
@@ -67,6 +72,7 @@
     "locationLabel": "Brașov · Centrul Istoric",
     "provider": "See Transylvania Live",
     "videoId": "HmBsPGMdxwY",
+    "channelId": "UCAxEkcZK-6Mmm3UXWEuZEEQ",
     "channelHandle": "@SeeTransylvania",
     "matchKeywords": ["sfatului", "brasov"]
   },
@@ -78,6 +84,7 @@
     "locationLabel": "Brașov · Centru",
     "provider": "See Transylvania Live",
     "videoId": "xxDwVG0TvJ0",
+    "channelId": "UCAxEkcZK-6Mmm3UXWEuZEEQ",
     "channelHandle": "@SeeTransylvania",
     "matchKeywords": ["ceasu", "360", "brasov"]
   },
@@ -89,6 +96,7 @@
     "locationLabel": "Poiana Brașov · Carpații Meridionali",
     "provider": "Webcam Poiana Brașov Gondola",
     "videoId": "JAbsKM4CvpE",
+    "channelId": "UCvpbt0UdVegQuKGi0GVmnsw",
     "channelHandle": "@webcampoianabrasovgondola",
     "singleCamChannel": true
   },
@@ -100,6 +108,7 @@
     "locationLabel": "Poiana Brașov · 1,700 m Alpine Ridge",
     "provider": "Yager Chalet Live",
     "videoId": "ksADnQTFs3Y",
+    "channelId": "UCvXh-Wvkx1H-YYk8pty3Kbw",
     "channelHandle": "@YagerChalet",
     "singleCamChannel": true
   },
@@ -111,6 +120,7 @@
     "locationLabel": "Sibiu · Transilvania",
     "provider": "Piața Mare Sibiu Live",
     "videoId": "t1J1L0V5Zoo",
+    "channelId": "UCRyTiRzIGaJ3R7h6W3BZF5w",
     "channelHandle": "@PMS-w3k",
     "singleCamChannel": true
   },
@@ -122,6 +132,7 @@
     "locationLabel": "Constanța · Mamaia Litoral",
     "provider": "Webcam Romania",
     "videoId": "uz7EnXT_MLw",
+    "channelId": "UCIN4PXb4H-G0Pi4R2A_ZEgA",
     "channelHandle": "@WebcamRomaniaro",
     "matchKeywords": ["mamaia", "malibu"]
   },
@@ -133,6 +144,7 @@
     "locationLabel": "Constanța · Marea Neagră",
     "provider": "Webcam Romania",
     "videoId": "nsEFNYps670",
+    "channelId": "UCIN4PXb4H-G0Pi4R2A_ZEgA",
     "channelHandle": "@WebcamRomaniaro",
     "matchKeywords": ["eforie", "europa"]
   },
@@ -144,6 +156,7 @@
     "locationLabel": "Iași · Moldova",
     "provider": "USV Iași",
     "videoId": "htn22VODe8c",
+    "channelId": "UCU-JPbY0PkIEfmUWIYHleBA",
     "channelHandle": "@USAMVIASI",
     "singleCamChannel": true
   },
@@ -155,6 +168,7 @@
     "locationLabel": "Bacău · Moldova",
     "provider": "Bacaul.ro Live",
     "videoId": "sfRgx0OBZrU",
+    "channelId": "UCQxlMz2vNdZ5fOMB8DxwmFg",
     "channelHandle": "@bacauonline",
     "singleCamChannel": true
   },
@@ -166,6 +180,7 @@
     "locationLabel": "Pitești · Muntenia",
     "provider": "SeeRomania.ro",
     "videoId": "nyrqDkiOyRw",
+    "channelId": "UCMWBgjc589gA9wgcgw8KemA",
     "channelHandle": "@seeromania",
     "matchKeywords": ["pitesti", "arges"]
   },
@@ -177,6 +192,7 @@
     "locationLabel": "Baia Mare · Maramureș",
     "provider": "Vârful Igniș Live",
     "videoId": "8XcKeRco2FQ",
+    "channelId": "UClIsAcbHUMmSG8kMDuJydDw",
     "channelHandle": "@varfulignis",
     "singleCamChannel": true
   },
@@ -188,6 +204,7 @@
     "locationLabel": "Valea Prahovei · Munții Bucegi (7 km N of Sinaia)",
     "provider": "AlpinExpert.ro",
     "videoId": "7yNkd6_Vo5E",
+    "channelId": "UCIJs0r1P2iLRFJCOeGvXALQ",
     "channelHandle": "@alpinexpert",
     "matchKeywords": ["babele", "busteni"]
   },
@@ -199,6 +216,7 @@
     "locationLabel": "Valea Prahovei · Munții Bucegi",
     "provider": "Visit Valea Prahovei",
     "videoId": "qQh5na_o9qk",
+    "channelId": "UCwjL7cS8m6r_3Jh0XYjkfjQ",
     "channelHandle": "@visitvaleaprahovei",
     "singleCamChannel": true
   },
@@ -210,6 +228,7 @@
     "locationLabel": "Transfăgărășan · Munții Făgăraș",
     "provider": "Cabana Bâlea Lac Live",
     "videoId": "87D-GzRNOq4",
+    "channelId": "UClxEfXEOUlQ9kIcuKW3sw2Q",
     "channelHandle": "@rainholdmai4486",
     "singleCamChannel": true
   }

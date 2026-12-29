@@ -107,6 +107,12 @@ export function getWindyApiKey(rootDir = process.cwd()) {
   return key.length > 0 ? key : null;
 }
 
+export function getYouTubeApiKey(rootDir = process.cwd()) {
+  loadDotEnv(rootDir);
+  const key = (process.env.YOUTUBE_API_KEY || '').trim();
+  return key.length > 0 ? key : null;
+}
+
 function getClientIp(req) {
   const xff = req.headers?.['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
@@ -309,6 +315,7 @@ export async function handleApiRequest(req, res, rootDir = process.cwd()) {
 
   if (pathname === '/api/health') {
     const configured = getWindyApiKey(rootDir) !== null;
+    const youtubeConfigured = getYouTubeApiKey(rootDir) !== null;
     sendJson(
       res,
       200,
@@ -316,6 +323,7 @@ export async function handleApiRequest(req, res, rootDir = process.cwd()) {
         ok: true,
         service: 'ro3d-romania-live',
         windyConfigured: configured,
+        youtubeApiConfigured: youtubeConfigured,
         timestamp: new Date().toISOString(),
       },
       {},
@@ -337,7 +345,8 @@ export async function handleApiRequest(req, res, rootDir = process.cwd()) {
       return true;
     }
 
-    const payload = await getLiveStreamsStatus(rootDir);
+    const youtubeApiKey = getYouTubeApiKey(rootDir);
+    const payload = await getLiveStreamsStatus(rootDir, youtubeApiKey);
     sendJson(res, 200, payload, {}, isHead);
     return true;
   }

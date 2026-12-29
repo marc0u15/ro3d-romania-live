@@ -22,6 +22,8 @@ export class SettingsPopover {
   private ambientToggleBtn: HTMLButtonElement | null = null;
   private weatherToggleBtn: HTMLButtonElement | null = null;
   private seismicToggleBtn: HTMLButtonElement | null = null;
+  private reduceMotionToggleBtn: HTMLButtonElement | null = null;
+  private reduceTransparencyToggleBtn: HTMLButtonElement | null = null;
   private contourInputEl: HTMLInputElement | null = null;
   private contourValueEl: HTMLSpanElement | null = null;
   private readonly moodButtons = new Map<MoodOverride, HTMLButtonElement>();
@@ -269,7 +271,40 @@ export class SettingsPopover {
 
     overlaySec.append(overlayLabel, weatherRow, seismicRow, contourRow);
 
-    this.panelEl.append(header, audioSec, moodSec, gfxSec, overlaySec);
+    // 5. ACCESSIBILITY
+    const a11ySec = document.createElement('div');
+    a11ySec.className = 'settings-section';
+    const a11yLabel = document.createElement('div');
+    a11yLabel.className = 'settings-section__label';
+    a11yLabel.textContent = 'ACCESSIBILITY';
+
+    const reduceMotionRow = this.createToggleRow(
+      'Reduce Motion',
+      'Short camera steps, static pins & rings',
+      (btn) => {
+        this.reduceMotionToggleBtn = btn;
+        btn.addEventListener('click', () => {
+          this.callbacks.onSelectTap?.();
+          this.emitUpdate({ reduceMotion: !this.settings.reduceMotion });
+        });
+      },
+    );
+
+    const reduceTransRow = this.createToggleRow(
+      'Reduce Transparency',
+      'Solid high-contrast editorial surfaces',
+      (btn) => {
+        this.reduceTransparencyToggleBtn = btn;
+        btn.addEventListener('click', () => {
+          this.callbacks.onSelectTap?.();
+          this.emitUpdate({ reduceTransparency: !this.settings.reduceTransparency });
+        });
+      },
+    );
+
+    a11ySec.append(a11yLabel, reduceMotionRow, reduceTransRow);
+
+    this.panelEl.append(header, audioSec, moodSec, gfxSec, overlaySec, a11ySec);
     this.syncControls();
   }
 
@@ -314,6 +349,8 @@ export class SettingsPopover {
     this.syncSwitch(this.ambientToggleBtn, this.settings.ambientEnabled);
     this.syncSwitch(this.weatherToggleBtn, this.settings.weatherFxEnabled);
     this.syncSwitch(this.seismicToggleBtn, this.settings.seismicEnabled);
+    this.syncSwitch(this.reduceMotionToggleBtn, this.settings.reduceMotion);
+    this.syncSwitch(this.reduceTransparencyToggleBtn, this.settings.reduceTransparency);
 
     if (this.contourInputEl) this.contourInputEl.value = String(this.settings.contourIntensity);
     if (this.contourValueEl) this.contourValueEl.textContent = `${this.settings.contourIntensity}%`;

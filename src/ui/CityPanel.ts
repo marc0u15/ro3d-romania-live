@@ -82,6 +82,8 @@ export class CityPanel {
   private activeWindyTab: WindyTabMode = 'snapshot';
   /** When no 24/7 live video exists, Windy Time-Lapse stays tucked behind a clean optional pill until clicked */
   private windyExpanded = false;
+  private swipeCloseTimerId: number | null = null;
+  private swipeSnapTimerId: number | null = null;
 
   constructor(mount: HTMLElement, callbacks: CityPanelCallbacks) {
     this.mount = mount;
@@ -159,6 +161,8 @@ export class CityPanel {
 
   public close(): void {
     this.cancelPendingMedia();
+    this.clearSwipeTimers();
+    this.resetSheetTransform();
     this.open = false;
     this.currentData = null;
     this.windyCams = [];
@@ -167,6 +171,149 @@ export class CityPanel {
     this.mount.innerHTML = '';
     this.mediaSectionEl = null;
     this.weatherSectionEl = null;
+  }
+
+  private clearSwipeTimers(): void {
+    if (this.swipeCloseTimerId !== null) {
+      window.clearTimeout(this.swipeCloseTimerId);
+      this.swipeCloseTimerId = null;
+    }
+    if (this.swipeSnapTimerId !== null) {
+      window.clearTimeout(this.swipeSnapTimerId);
+      this.swipeSnapTimerId = null;
+    }
+  }
+
+  private resetSheetTransform(): void {
+    this.mount.classList.remove('is-dragging');
+    this.mount.style.transform = '';
+    this.mount.style.opacity = '';
+    this.mount.style.transition = '';
+  }
+
+  /**
+   * Unified Pointer Events swipe-to-dismiss on the mobile bottom-sheet CityPanel (`< 768px`).
+   * Works identically with real touchscreens (iOS Safari, Android Chrome) AND touch/pointer drags.
+   * Dragging downward from the top handle or header translates 1:1 with the pointer;
+   * releasing past 80px or with fast downward velocity dismisses cleanly, otherwise
+   * snaps back with zero-overshoot cubic-bezier(0.22, 1, 0.36, 1).
+   */
+  private attachMobileSwipeToDismiss(
+    card: HTMLElement,
+    handleZone: HTMLElement,
+    headerZone: HTMLElement,
+  ): void {
+    let active = false;
+    let activePointerId: number | null = null;
+    let startY = 0;
+    let startX = 0;
+    let startTime = 0;
+    let currentDy = 0;
+    let lockedVertical = false;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (window.innerWidth >= 768 || active) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      // Preserve normal clicks/taps on buttons/links inside header
+      if (target && target.closest('button, a, input')) return;
+      // Only engage if starting on handle or when card is scrolled to the top
+      if (!handleZone.contains(target) && card.scrollTop > 2) return;
+
+      this.clearSwipeTimers();
+      active = true;
+      activePointerId = e.pointerId;
+      lockedVertical = false;
+      currentDy = 0;
+      startY = e.clientY;
+      startX = e.clientX;
+      startTime = performance.now();
+
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture is unavailable on synthetic events
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!active || e.pointerId !== activePointerId) return;
+      const dy = e.clientY - startY;
+      const dx = Math.abs(e.clientX - startX);
+
+      if (!lockedVertical) {
+        if (Math.abs(dy) < 6 && dx < 6) return;
+        if (dx > Math.abs(dy) || dy < 0) {
+          active = false;
+          activePointerId = null;
+          return;
+        }
+        lockedVertical = true;
+        this.mount.classList.add('is-dragging');
+        this.mount.style.transition = 'none';
+      }
+
+      currentDy = Math.max(0, dy);
+      if (e.cancelable) e.preventDefault();
+      this.mount.style.transform = `translateY(${currentDy.toFixed(1)}px)`;
+      const fade = Math.max(0.55, 1 - currentDy / 420);
+      this.mount.style.opacity = fade.toFixed(3);
+    };
+
+    const finishSwipe = (e: PointerEvent, cancelled: boolean) => {
+      if (!active || e.pointerId !== activePointerId) return;
+      active = false;
+      activePointerId = null;
+      try {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if not captured
+      }
+      if (!lockedVertical) return;
+      lockedVertical = false;
+      this.mount.classList.remove('is-dragging');
+
+      const elapsedMs = Math.max(1, performance.now() - startTime);
+      const velocityPxPerMs = currentDy / elapsedMs;
+      const shouldDismiss =
+        !cancelled && (currentDy > 80 || (currentDy > 28 && velocityPxPerMs > 0.45));
+
+      const reduceMotion = document.documentElement.dataset.reduceMotion === 'true';
+
+      if (shouldDismiss) {
+        if (reduceMotion) {
+          this.resetSheetTransform();
+          this.callbacks.onClose();
+          return;
+        }
+        this.mount.style.transition =
+          'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease';
+        this.mount.style.transform = 'translateY(105%)';
+        this.mount.style.opacity = '0';
+        this.swipeCloseTimerId = window.setTimeout(() => {
+          this.swipeCloseTimerId = null;
+          this.resetSheetTransform();
+          this.callbacks.onClose();
+        }, 195);
+      } else {
+        this.mount.style.transition = reduceMotion
+          ? 'none'
+          : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+        this.mount.style.transform = 'translateY(0)';
+        this.mount.style.opacity = '1';
+        this.swipeSnapTimerId = window.setTimeout(() => {
+          this.swipeSnapTimerId = null;
+          this.resetSheetTransform();
+        }, reduceMotion ? 16 : 250);
+      }
+    };
+
+    for (const zone of [handleZone, headerZone]) {
+      zone.addEventListener('pointerdown', onPointerDown);
+      zone.addEventListener('pointermove', onPointerMove);
+      zone.addEventListener('pointerup', (e) => finishSwipe(e, false));
+      zone.addEventListener('pointercancel', (e) => finishSwipe(e, true));
+    }
   }
 
   private cancelPendingMedia(): void {
@@ -186,17 +333,22 @@ export class CityPanel {
   }
 
   private renderShell(data: CityPanelData): void {
+    this.clearSwipeTimers();
+    this.resetSheetTransform();
     this.mount.innerHTML = '';
 
     const card = document.createElement('section');
     card.className = 'city-panel';
     card.setAttribute('aria-label', `${data.title} live weather and camera`);
 
-    // Subtle mobile bottom-sheet drag handle pill (visible strictly on < 768px)
+    // Interactive mobile bottom-sheet drag handle zone (visible strictly on < 768px)
+    const sheetHandleWrap = document.createElement('div');
+    sheetHandleWrap.className = 'city-panel__sheet-handle-wrap';
+    sheetHandleWrap.setAttribute('aria-hidden', 'true');
     const sheetHandle = document.createElement('div');
     sheetHandle.className = 'city-panel__sheet-handle';
-    sheetHandle.setAttribute('aria-hidden', 'true');
-    card.append(sheetHandle);
+    sheetHandleWrap.append(sheetHandle);
+    card.append(sheetHandleWrap);
 
     // 1. Header (strictly outside media frame)
     const header = document.createElement('div');
@@ -250,6 +402,7 @@ export class CityPanel {
     actions.append(shareBtn, closeBtn);
     header.append(titleGroup, actions);
     card.append(header);
+    this.attachMobileSwipeToDismiss(card, sheetHandleWrap, header);
 
     // Optional CTA to enter 3D București when opened from Country view
     if (data.enter3DCityAction) {
