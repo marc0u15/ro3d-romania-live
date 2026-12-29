@@ -1,0 +1,50 @@
+name: Refresh Live Cams Feed
+
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - server/curated_streams.json
+      - scripts/refresh-live-feed.mjs
+      - .github/workflows/refresh-live-cams.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-live-feed
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Fetch verified YouTube live streams
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: node scripts/refresh-live-feed.mjs
+
+      - name: Publish live-status.json to live-feed branch
+        run: |
+          cp live-status.json /tmp/live-status.json
+          git checkout --orphan live-feed
+          git rm -rf .
+          cp /tmp/live-status.json live-status.json
+          rm -f /tmp/live-status.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live-status.json
+          git commit -m "chore(live-feed): refresh active YouTube live streams"
+          git push --force origin HEAD:refs/heads/live-feed

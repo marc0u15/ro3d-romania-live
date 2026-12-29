@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const API_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes for YouTube Data API v3 (preserves daily quota)
-const HTML_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes for keyless HTML fallback
+const HTML_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes for remote live-feed & keyless HTML fallback
+const REMOTE_FEED_TIMEOUT_MS = 5000;
+const REMOTE_FEED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const REMOTE_LIVE_FEED_URL =
+  process.env.LIVE_FEED_URL ||
+  'https://raw.githubusercontent.com/marc0u15/ro3d-romania-live/live-feed/live-status.json';
 const FETCH_TIMEOUT_MS = 6500;
 const CONCURRENCY = 6;
 
@@ -479,9 +484,42 @@ async function runWithConcurrency(items, limit, worker) {
   return results;
 }
 
+async function fetchRemoteLiveFeed() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REMOTE_FEED_TIMEOUT_MS);
+  try {
+    const res = await fetch(REMOTE_LIVE_FEED_URL, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (
+      !Array.isArray(data?.liveIds) ||
+      data.liveIds.length === 0 ||
+      typeof data.checkedAtMs !== 'number' ||
+      Date.now() - data.checkedAtMs >= REMOTE_FEED_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    return {
+      liveIds: data.liveIds,
+      replacements: data.replacements && typeof data.replacements === 'object' ? data.replacements : {},
+      source: 'github-live-feed',
+      checkedAtMs: data.checkedAtMs,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Returns live broadcast status & auto-resolved replacement IDs for all curated streams.
  * - Uses official YouTube Data API v3 (30-minute cache) whenever `YOUTUBE_API_KEY` is configured.
+ * - On keyless Cloud Run deploys, reads the auto-refreshed GitHub `live-feed` JSON (10-minute cache).
  * - Falls back cleanly to HTML verification + datacenter consent guard (10-minute cache) otherwise.
  */
 export async function getLiveStreamsStatus(
@@ -506,6 +544,13 @@ export async function getLiveStreamsStatus(
         payload = await checkViaYouTubeDataApi(streams, youtubeApiKey);
         if (payload) {
           ttlMs = API_CACHE_TTL_MS;
+        }
+      }
+
+      if (!payload) {
+        payload = await fetchRemoteLiveFeed();
+        if (payload) {
+          ttlMs = HTML_CACHE_TTL_MS;
         }
       }
 
