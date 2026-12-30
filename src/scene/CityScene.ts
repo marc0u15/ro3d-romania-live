@@ -5,8 +5,8 @@ import type { SolarState } from './SolarLight';
 import type { WindyWebcam } from '../services/webcams';
 
 const EXPECTED_GLB_BYTES: Record<string, number> = {
-  '/models/city_bucuresti.glb': 1_274_408,
-  '/models/city_bucuresti_s6.glb': 864_852,
+  '/models/city_bucuresti.glb': 1_400_176,
+  '/models/city_bucuresti_s6.glb': 1_053_068,
 };
 
 export interface CityZonePinRecord {
