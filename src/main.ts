@@ -181,8 +181,8 @@ function bootstrap(): void {
     onToggleLive247Only: (enabled) => {
       stage.setLive247Only(enabled);
     },
-    onEnterBucuresti3D: () => {
-      stage.enterBucuresti3D();
+    onEnter3DCity: (cityId) => {
+      stage.enter3DCityById(cityId);
     },
     onToggleMute: () => {
       const nextMuted = !settings.muted;

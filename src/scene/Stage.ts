@@ -19,7 +19,7 @@ import type { MapLayer } from './MapLayer';
 import { ROMANIAN_CITIES } from '../data/cities';
 import { getCity3DConfig } from '../data/cityRegistry';
 import {
-  getVerifiedLiveStreamsForBucurestiZone,
+  getVerifiedLiveStreamsForCityZone,
   hasVerifiedLive247Stream,
 } from '../data/cameras';
 import { fetchNearbyWindyWebcams, type WindyWebcam } from '../services/webcams';
@@ -472,11 +472,15 @@ export class Stage {
     }
   }
 
-  public enterBucuresti3D(): void {
-    const buc = ROMANIAN_CITIES.find((c) => c.id === 'bucuresti');
-    if (buc) {
-      void this.enter3DCity(buc, true);
+  public enter3DCityById(cityId: string): void {
+    const city = ROMANIAN_CITIES.find((c) => c.id === cityId);
+    if (city && getCity3DConfig(city.id)) {
+      void this.enter3DCity(city, true);
     }
+  }
+
+  public enterBucuresti3D(): void {
+    this.enter3DCityById('bucuresti');
   }
 
   private applySolarState(solar: SolarState): void {
@@ -518,14 +522,35 @@ export class Stage {
     const slug = rawHash.replace(/^#/, '').trim().toLowerCase();
     if (!slug) return;
 
+    // Support `#sector-1..6` (București direct sector deep link)
     if (/^sector-[1-6]$/.test(slug)) {
       const buc = ROMANIAN_CITIES.find((c) => c.id === 'bucuresti');
       if (!buc) return;
-      if (this.mode !== 'city') {
+      if (this.mode !== 'city' || this.activeCityScene?.config.id !== 'bucuresti') {
+        if (this.mode === 'city') await this.exitToCountry();
         await this.enter3DCity(buc, false);
       }
       await this.focusCitySector(slug);
       return;
+    }
+
+    // Support `#<citySlug>/<zoneOrDistrictId>` (e.g. `#brasov/piata-sfatului`, `#brasov/muntele-tampa`)
+    if (slug.includes('/')) {
+      const [citySlug, subId] = slug.split('/', 2);
+      const city = ROMANIAN_CITIES.find((c) => c.id === citySlug);
+      const cfg = city ? getCity3DConfig(city.id) : undefined;
+      if (city && cfg && subId) {
+        if (this.mode !== 'city' || this.activeCityScene?.config.id !== city.id) {
+          if (this.mode === 'city') await this.exitToCountry();
+          await this.enter3DCity(city, false);
+        }
+        if (cfg.zones.some((z) => z.id === subId)) {
+          await this.flyToCityZone(subId);
+        } else if (cfg.sectors.some((s) => s.id === subId)) {
+          await this.focusCitySector(subId);
+        }
+        return;
+      }
     }
 
     const matchedCity = ROMANIAN_CITIES.find((c) => c.id === slug);
@@ -681,10 +706,13 @@ export class Stage {
     await Promise.all([flyTask, baseLoadTask]);
     if (this.isDisposed) return;
 
-    void cityScene.ensureAllDetailChunksLoaded(this.sceneBgColor.getHex(), FOG_DENSITY);
+    if (cityScene.config.detailChunks.length > 0) {
+      void cityScene.ensureAllDetailChunksLoaded(this.sceneBgColor.getHex(), FOG_DENSITY);
+    }
 
-    // Fetch real București Windy webcams in the background and plot them at their TRUE GPS coordinates
-    void fetchNearbyWindyWebcams(44.4355, 26.1025, 8).then((res) => {
+    // Fetch real nearby Windy webcams in the background and plot them at their TRUE GPS coordinates
+    const camSearchRadius = city.id === 'bucuresti' ? 8 : 5;
+    void fetchNearbyWindyWebcams(city.coords.lat, city.coords.lon, camSearchRadius).then((res) => {
       if (this.isDisposed) return;
       if (res.cams.length > 0) {
         cityScene.setWindyCameraPins(res.cams);
@@ -743,7 +771,8 @@ export class Stage {
     this.selectedSectorId = sector.id;
     this.selectedZoneId = null;
     this.activeCityScene.setSelectedZone(-1);
-    syncUrlHash(sector.id);
+    const citySlug = this.activeCityScene.config.id;
+    syncUrlHash(citySlug === 'bucuresti' ? sector.id : `${citySlug}/${sector.id}`);
     this.setCitySubView('sector');
     this.callbacks.onAudioSelectTap?.();
     this.callbacks.onAudioFlyIn?.();
@@ -843,6 +872,7 @@ export class Stage {
     await pullTask;
     if (this.isDisposed) return;
 
+    const exitCityId = this.activeCityScene?.config.id ?? this.selectedCityId ?? 'bucuresti';
     if (this.activeCityScene) {
       this.activeCityScene.group.visible = false;
       this.activeCityScene.setSelectedZone(-1);
@@ -859,17 +889,17 @@ export class Stage {
     this.cameraController.controls.minDistance = 2.6;
     this.cameraController.controls.maxDistance = 32;
 
-    const bucRec = this.cityBeacons?.getRecordById(this.selectedCityId ?? 'bucuresti');
-    if (bucRec) {
+    const anchorRec = this.cityBeacons?.getRecordById(exitCityId);
+    if (anchorRec) {
       this.cameraController.camera.position.set(
-        bucRec.position.x + 0.35,
-        bucRec.position.y + 2.4,
-        bucRec.position.z + 3.2,
+        anchorRec.position.x + 0.35,
+        anchorRec.position.y + 2.4,
+        anchorRec.position.z + 3.2,
       );
       this.cameraController.controls.target.set(
-        bucRec.position.x,
-        bucRec.position.y + 0.1,
-        bucRec.position.z,
+        anchorRec.position.x,
+        anchorRec.position.y + 0.1,
+        anchorRec.position.z,
       );
       this.cameraController.controls.update();
     }
@@ -901,8 +931,9 @@ export class Stage {
     if (!rec) return;
 
     // Emit panel selection synchronously inside the click/tap gesture for mobile iframe autoplay
+    const citySlug = this.activeCityScene.config.id;
     const sectorSlug = rec.zone.sector.toLowerCase().replace(/\s+/g, '-');
-    syncUrlHash(sectorSlug);
+    syncUrlHash(citySlug === 'bucuresti' ? sectorSlug : `${citySlug}/${rec.zone.id}`);
 
     this.selectedSectorId = sectorSlug;
     this.selectedZoneId = rec.zone.id;
@@ -911,8 +942,8 @@ export class Stage {
     this.callbacks.onAudioSelectTap?.();
     this.callbacks.onAudioFlyIn?.();
 
-    const bucWeather = this.weatherMap.get(this.activeCityScene.config.id);
-    this.callbacks.onSelectZoneChange?.(rec.zone, bucWeather);
+    const cityWeather = this.weatherMap.get(citySlug);
+    this.callbacks.onSelectZoneChange?.(rec.zone, cityWeather);
 
     if (rec.zone.chunk !== 'central' && !this.activeCityScene.isDetailChunkLoaded(rec.zone.chunk)) {
       const chunkLabel = `Loading ${rec.zone.sector} 3D detail…`;
@@ -940,7 +971,9 @@ export class Stage {
     }
 
     const off = rec.zone.cameraOffset;
-    const target = new THREE.Vector3(rec.position.x, rec.position.y * 0.45, rec.position.z);
+    const baseTerrainY = rec.zone.terrainY ?? 0;
+    const targetY = baseTerrainY + (rec.position.y - baseTerrainY) * 0.45;
+    const target = new THREE.Vector3(rec.position.x, targetY, rec.position.z);
     const camPos = new THREE.Vector3(
       rec.position.x + off.x,
       rec.position.y + off.y,
@@ -1258,7 +1291,8 @@ export class Stage {
         this.callbacks.onHoverChange?.(null);
         return;
       }
-      const hasExactLive = getVerifiedLiveStreamsForBucurestiZone(rec.zone.id).length > 0;
+      const hasExactLive =
+        getVerifiedLiveStreamsForCityZone(this.activeCityScene.config.id, rec.zone.id).length > 0;
       this.callbacks.onHoverChange?.({
         kind: 'city-zone',
         title: rec.zone.name,

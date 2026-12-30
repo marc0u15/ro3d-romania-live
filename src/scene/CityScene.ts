@@ -7,6 +7,7 @@ import type { WindyWebcam } from '../services/webcams';
 const EXPECTED_GLB_BYTES: Record<string, number> = {
   '/models/city_bucuresti.glb': 1_400_176,
   '/models/city_bucuresti_s6.glb': 1_053_068,
+  '/models/city_brasov.glb': 1_434_140,
 };
 
 export interface CityZonePinRecord {
@@ -168,7 +169,7 @@ export class CityScene {
     this.group.visible = false;
 
     this.sectorAnchors = config.sectors.map((s) => {
-      const p = config.latLonToScene(s.coords.lat, s.coords.lon, 0.36);
+      const p = config.latLonToScene(s.coords.lat, s.coords.lon, (s.terrainY ?? 0) + 0.36);
       return {
         id: s.id,
         name: s.name,
@@ -808,16 +809,15 @@ export class CityScene {
 
     this.windyCamRecords.length = 0;
 
-    // Only plot cams whose true GPS falls inside the sculpted 3D București maquette extents
-    const valid = cams.filter(
-      (c) =>
-        typeof c.lat === 'number' &&
-        typeof c.lon === 'number' &&
-        c.lat >= 44.412 &&
-        c.lat <= 44.475 &&
-        c.lon >= 26.022 &&
-        c.lon <= 26.122,
-    );
+    // Only plot cams whose true GPS falls inside this sculpted 3D city maquette's plinth extents
+    const valid = cams.filter((c) => {
+      if (typeof c.lat !== 'number' || typeof c.lon !== 'number') return false;
+      const p = this.config.latLonToScene(c.lat, c.lon, 0);
+      return (
+        Math.abs(p.x) <= this.config.plinthHalfX - 0.18 &&
+        Math.abs(p.z) <= this.config.plinthHalfY - 0.18
+      );
+    });
     if (valid.length === 0) return;
 
     for (let i = 0; i < valid.length; i++) {
@@ -981,7 +981,7 @@ export class CityScene {
         ),
       );
 
-      this.dummy.position.set(position.x, 0.028, position.z);
+      this.dummy.position.set(position.x, Math.max(0.028, (zone.terrainY ?? 0) + 0.028), position.z);
       this.dummy.scale.setScalar(emphasis);
       this.dummy.updateMatrix();
       this.pinRingMesh.setMatrixAt(i, this.dummy.matrix);

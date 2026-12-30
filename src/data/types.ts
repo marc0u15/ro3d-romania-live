@@ -38,6 +38,7 @@ export interface CitySectorLabel {
   name: string;
   tagline: string;
   coords: GeoCoordinate;
+  terrainY?: number;
   focusCameraPos: MapPosition3D;
   focusCameraTarget: MapPosition3D;
   detailChunkId?: string;
@@ -50,6 +51,7 @@ export interface CityCameraZone {
   sector: string;
   tagline: string;
   coords: GeoCoordinate;
+  terrainY?: number;
   pinHeight: number;
   cameraOffset: MapPosition3D;
   chunk: string;
@@ -66,7 +68,13 @@ export interface CityDetailChunkConfig {
 export interface City3DConfig {
   id: string;
   name: string;
+  elevationM: number;
   baseModelUrl: string;
+  lodMacroLabel: string;
+  plinthHalfX: number;
+  plinthHalfY: number;
+  liveFallbackZoneId?: string;
+  liveFallbackLabel?: string;
   detailChunks: readonly CityDetailChunkConfig[];
   macroCameraPos: MapPosition3D;
   macroCameraTarget: MapPosition3D;

@@ -29,10 +29,12 @@ export interface CityPanelData {
   liveStreams: readonly VerifiedYouTubeCam[];
   /** Optional pre-loaded single Windy GPS cam (when user clicks a real-GPS camera pin inside 3D București) */
   pinnedWindyCam?: WindyWebcam;
-  /** Optional action to enter 3D București when opened in Live-24/7-only Country view */
+  /** Optional action to enter a 3D City when opened in Live-24/7-only Country view */
   enter3DCityAction?: () => void;
-  /** Optional shortcut inside București landmark cards to jump to a verified nearby București live cam */
+  enter3DCityLabel?: string;
+  /** Optional shortcut inside 3D landmark cards to jump to a verified nearby in-city live cam */
   jumpToBucurestiLiveAction?: () => void;
+  jumpToLiveLabel?: string;
 }
 
 export interface CityPanelCallbacks {
@@ -404,12 +406,12 @@ export class CityPanel {
     card.append(header);
     this.attachMobileSwipeToDismiss(card, sheetHandleWrap, header);
 
-    // Optional CTA to enter 3D București when opened from Country view
+    // Optional CTA to enter 3D City when opened from Country view
     if (data.enter3DCityAction) {
       const enterBtn = document.createElement('button');
       enterBtn.type = 'button';
       enterBtn.className = 'city-panel__enter3d-btn';
-      enterBtn.textContent = 'Explore 3D București & Sector 6 →';
+      enterBtn.textContent = data.enter3DCityLabel ?? `Explore 3D ${data.title} →`;
       enterBtn.addEventListener('click', () => {
         this.callbacks.onSelectTap?.();
         data.enter3DCityAction?.();
@@ -542,7 +544,7 @@ export class CityPanel {
       const jumpBtn = document.createElement('button');
       jumpBtn.type = 'button';
       jumpBtn.className = 'city-panel__jump-live-btn';
-      jumpBtn.textContent = '● Switch to Calea Victoriei 24/7 Live Cam →';
+      jumpBtn.textContent = data.jumpToLiveLabel ?? '● Switch to Nearby 24/7 Live Cam →';
       jumpBtn.addEventListener('click', () => {
         this.callbacks.onSelectTap?.();
         data.jumpToBucurestiLiveAction?.();

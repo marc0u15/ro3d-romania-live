@@ -1,9 +1,9 @@
 import { normalizeSearchText } from '../data/cities';
 import {
   getLive247CityIds,
-  getVerifiedLiveStreamsForBucurestiSector,
-  getVerifiedLiveStreamsForBucurestiZone,
   getVerifiedLiveStreamsForCity,
+  getVerifiedLiveStreamsForCityDistrict,
+  getVerifiedLiveStreamsForCityZone,
   hasVerifiedLive247Stream,
 } from '../data/cameras';
 import type { WindyWebcam } from '../services/webcams';
@@ -43,7 +43,7 @@ export interface HudOptions {
   onToggleWeatherFx: (enabled: boolean) => void;
   onToggleSeismic: (enabled: boolean) => void;
   onToggleLive247Only: (enabled: boolean) => void;
-  onEnterBucuresti3D: () => void;
+  onEnter3DCity: (cityId: string) => void;
   onToggleMute: () => void;
   onSettingsChange: (settings: AppSettings) => void;
   onSelectTap: () => void;
@@ -572,7 +572,7 @@ export class Hud {
 
     const citySectorsBar = document.createElement('nav');
     citySectorsBar.className = 'hud-pill hud-city-sectors-bar';
-    citySectorsBar.setAttribute('aria-label', 'București Sectors 1 to 6');
+    citySectorsBar.setAttribute('aria-label', '3D city districts');
     this.citySectorsBarEl = citySectorsBar;
 
     const cityZonesBar = document.createElement('nav');
@@ -780,10 +780,14 @@ export class Hud {
     if (!openId) return;
     if (this.mode === 'country') {
       this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForCity(openId));
-    } else if (/^sector-[1-6]$/.test(openId)) {
-      this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForBucurestiSector(openId));
-    } else if (!openId.startsWith('windy-')) {
-      this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForBucurestiZone(openId));
+    } else if (this.activeCityConfig) {
+      const cityId = this.activeCityConfig.id;
+      const isDistrict = this.activeCityConfig.sectors.some((s) => s.id === openId);
+      if (isDistrict) {
+        this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForCityDistrict(cityId, openId));
+      } else if (!openId.startsWith('windy-')) {
+        this.cityPanel?.refreshLiveStreams(getVerifiedLiveStreamsForCityZone(cityId, openId));
+      }
     }
   }
 
@@ -904,12 +908,13 @@ export class Hud {
     if (!this.actionBtn || !this.actionIconEl || !this.actionLabelEl) return;
 
     if (this.mode === 'city') {
+      const cityName = this.activeCityConfig?.name ?? 'City';
       const zoomedInCity = this.citySubView !== 'overview' || (this.cityPanel?.isOpen() ?? false);
       this.actionIconEl.textContent = '←';
-      this.actionLabelEl.textContent = zoomedInCity ? 'București' : 'Back to România';
+      this.actionLabelEl.textContent = zoomedInCity ? cityName : 'Back to România';
       this.actionBtn.setAttribute(
         'aria-label',
-        zoomedInCity ? 'Back to București Overview (ESC)' : 'Back to România (ESC)',
+        zoomedInCity ? `Back to ${cityName} Overview (ESC)` : 'Back to România (ESC)',
       );
       this.actionBtn.classList.add('is-visible', 'is-city-back');
     } else {
@@ -953,14 +958,19 @@ export class Hud {
     }
     const openId = this.cityPanel?.getCurrentId();
     if (openId) {
-      const w = map.get(openId) ?? (this.mode === 'city' ? map.get('bucuresti') : undefined);
+      const w =
+        map.get(openId) ??
+        (this.mode === 'city' && this.activeCityConfig
+          ? map.get(this.activeCityConfig.id)
+          : undefined);
       if (w) this.cityPanel?.updateWeather(w);
     }
   }
 
   private populateCityControls(config: City3DConfig): void {
-    // 1. Sector 1–6 Quick-Jump Pills
+    // 1. District / Sector Quick-Jump Pills
     if (this.citySectorsBarEl) {
+      this.citySectorsBarEl.setAttribute('aria-label', `${config.name} districts`);
       this.citySectorsBarEl.innerHTML = '';
       this.sectorPillButtons.clear();
 
@@ -1251,7 +1261,11 @@ export class Hud {
       searchRadiusKm: 25,
       weather,
       liveStreams: getVerifiedLiveStreamsForCity(city.id),
-      enter3DCityAction: city.has3DCity ? () => this.options.onEnterBucuresti3D() : undefined,
+      enter3DCityAction: city.has3DCity ? () => this.options.onEnter3DCity(city.id) : undefined,
+      enter3DCityLabel:
+        city.id === 'bucuresti'
+          ? 'Explore 3D București & Sector 6 →'
+          : `Explore 3D ${city.name} →`,
     });
     this.syncActionButton();
   }
@@ -1271,19 +1285,25 @@ export class Hud {
       return;
     }
 
+    const cfg = this.activeCityConfig;
+    const cityId = cfg?.id ?? 'bucuresti';
+    const cityName = cfg?.name ?? 'București';
+    const fallbackZone = cfg?.liveFallbackZoneId;
+
     this.cityPanel?.show({
       id: sector.id,
       kind: 'sector',
-      title: `București · ${sector.name}`,
-      subtitle: 'Municipiul București',
-      elevationM: 85,
+      title: `${cityName} · ${sector.name}`,
+      subtitle: cityId === 'bucuresti' ? 'Municipiul București' : `${cityName} · 3D Atlas`,
+      elevationM: cfg?.elevationM ?? 85,
       lat: sector.coords.lat,
       lon: sector.coords.lon,
       searchRadiusKm: 1.2,
       tagline: sector.tagline,
       weather,
-      liveStreams: getVerifiedLiveStreamsForBucurestiSector(sector.id),
-      jumpToBucurestiLiveAction: () => this.options.onSelectZone('calea-victoriei'),
+      liveStreams: getVerifiedLiveStreamsForCityDistrict(cityId, sector.id),
+      jumpToBucurestiLiveAction: fallbackZone ? () => this.options.onSelectZone(fallbackZone) : undefined,
+      jumpToLiveLabel: cfg?.liveFallbackLabel,
     });
     this.syncActionButton();
   }
@@ -1308,22 +1328,28 @@ export class Hud {
       btn.classList.toggle('is-active', id === sectorSlug);
     }
 
+    const cfg = this.activeCityConfig;
+    const cityId = cfg?.id ?? 'bucuresti';
+    const cityName = cfg?.name ?? 'București';
+    const fallbackZone = cfg?.liveFallbackZoneId;
+
     this.cityPanel?.show({
       id: zone.id,
       kind: 'landmark',
       title: zone.name,
-      subtitle: `București · ${zone.sector}`,
-      elevationM: 85,
+      subtitle: `${cityName} · ${zone.sector}`,
+      elevationM: cfg?.elevationM ?? 85,
       lat: zone.coords.lat,
       lon: zone.coords.lon,
       searchRadiusKm: 1.2,
       tagline: zone.tagline,
       weather,
-      liveStreams: getVerifiedLiveStreamsForBucurestiZone(zone.id),
+      liveStreams: getVerifiedLiveStreamsForCityZone(cityId, zone.id),
       jumpToBucurestiLiveAction:
-        zone.id !== 'calea-victoriei'
-          ? () => this.options.onSelectZone('calea-victoriei')
+        fallbackZone && zone.id !== fallbackZone
+          ? () => this.options.onSelectZone(fallbackZone)
           : undefined,
+      jumpToLiveLabel: cfg?.liveFallbackLabel,
     });
     this.syncActionButton();
   }
@@ -1337,12 +1363,15 @@ export class Hud {
       return;
     }
 
+    const cfg = this.activeCityConfig;
+    const cityName = cfg?.name ?? 'București';
+
     this.cityPanel?.show({
       id: `windy-${cam.id}`,
       kind: 'windy-gps',
       title: cam.title,
-      subtitle: cam.city ? `${cam.city} · Exact GPS Webcam` : 'București · Exact GPS Webcam',
-      elevationM: 85,
+      subtitle: cam.city ? `${cam.city} · Exact GPS Webcam` : `${cityName} · Exact GPS Webcam`,
+      elevationM: cfg?.elevationM ?? 85,
       lat: cam.lat ?? 44.4355,
       lon: cam.lon ?? 26.1025,
       searchRadiusKm: 1.2,
@@ -1358,10 +1387,11 @@ export class Hud {
 
     const isClose = lod.cameraDist <= 8.0;
     const zoneCount = this.activeCityConfig?.zones.length ?? 9;
+    const macroLabel = this.activeCityConfig?.lodMacroLabel ?? 'MACRO · DISTRICTS';
     if (this.lodBadgeEl) {
       this.lodBadgeEl.textContent = isClose
         ? `STREET LOD · ${zoneCount} ZONES`
-        : 'MACRO · SECTORS 1–6';
+        : macroLabel;
       this.lodBadgeEl.classList.toggle('is-close', isClose);
     }
 
@@ -1375,7 +1405,7 @@ export class Hud {
         el = document.createElement('button');
         el.type = 'button';
         el.className = 'hud-sector-tag';
-        if (s.id === 'sector-6') el.classList.add('is-hero');
+        if (s.id === 'sector-6' || s.id === 'muntele-tampa') el.classList.add('is-hero');
         el.dataset.sectorId = s.id;
         el.textContent = s.name;
         el.title = `Fly into ${s.name}`;

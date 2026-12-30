@@ -11,6 +11,8 @@ export interface VerifiedYouTubeCam {
   videoId: string;
   bucurestiZoneId?: string;
   bucurestiSectorId?: string;
+  cityZoneId?: string;
+  cityDistrictId?: string;
 }
 
 interface RawCuratedStream {
@@ -18,6 +20,8 @@ interface RawCuratedStream {
   cityId: string;
   bucurestiZoneId?: string;
   bucurestiSectorId?: string;
+  cityZoneId?: string;
+  cityDistrictId?: string;
   title: string;
   shortLabel: string;
   locationLabel: string;
@@ -37,6 +41,8 @@ const baseStreams: VerifiedYouTubeCam[] = (curatedStreamsRaw as RawCuratedStream
   cityId: raw.cityId,
   bucurestiZoneId: raw.bucurestiZoneId,
   bucurestiSectorId: raw.bucurestiSectorId,
+  cityZoneId: raw.cityZoneId ?? raw.bucurestiZoneId,
+  cityDistrictId: raw.cityDistrictId ?? raw.bucurestiSectorId,
   title: raw.title,
   shortLabel: raw.shortLabel,
   locationLabel: raw.locationLabel,
@@ -118,14 +124,26 @@ export function getVerifiedLiveStreamsForCity(cityId: string): VerifiedYouTubeCa
 }
 
 /**
- * Returns currently LIVE 24/7 streams ONLY if they genuinely film that exact București zone or sector.
+ * Returns currently LIVE 24/7 streams ONLY if they genuinely film that exact 3D city zone or district.
  */
+export function getVerifiedLiveStreamsForCityZone(cityId: string, zoneId: string): VerifiedYouTubeCam[] {
+  return getActiveStreams().filter(
+    (s) => s.cityId === cityId && (s.cityZoneId === zoneId || s.bucurestiZoneId === zoneId),
+  );
+}
+
+export function getVerifiedLiveStreamsForCityDistrict(cityId: string, districtId: string): VerifiedYouTubeCam[] {
+  return getActiveStreams().filter(
+    (s) => s.cityId === cityId && (s.cityDistrictId === districtId || s.bucurestiSectorId === districtId),
+  );
+}
+
 export function getVerifiedLiveStreamsForBucurestiZone(zoneId: string): VerifiedYouTubeCam[] {
-  return getActiveStreams().filter((s) => s.bucurestiZoneId === zoneId);
+  return getVerifiedLiveStreamsForCityZone('bucuresti', zoneId);
 }
 
 export function getVerifiedLiveStreamsForBucurestiSector(sectorId: string): VerifiedYouTubeCam[] {
-  return getActiveStreams().filter((s) => s.bucurestiSectorId === sectorId);
+  return getVerifiedLiveStreamsForCityDistrict('bucuresti', sectorId);
 }
 
 /** Picks up to 4 diverse currently active 24/7 live streams for the Click-to-Play Multi-Cam Wall */

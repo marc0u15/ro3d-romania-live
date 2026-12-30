@@ -67,6 +67,8 @@
   {
     "id": "cam-brasov-sfatului",
     "cityId": "brasov",
+    "cityZoneId": "piata-sfatului",
+    "cityDistrictId": "centrul-vechi",
     "title": "Piața Sfatului — Brașov",
     "shortLabel": "Piața Sfatului",
     "locationLabel": "Brașov · Centrul Istoric",
@@ -79,6 +81,8 @@
   {
     "id": "cam-brasov-360",
     "cityId": "brasov",
+    "cityZoneId": "ceasu-rau",
+    "cityDistrictId": "centru-civic",
     "title": "Brașov 360° Panoramic — Ceasu Rău",
     "shortLabel": "Ceasu Rău 360°",
     "locationLabel": "Brașov · Centru",
@@ -91,6 +95,8 @@
   {
     "id": "cam-poiana-brasov",
     "cityId": "brasov",
+    "cityZoneId": "muntele-tampa",
+    "cityDistrictId": "muntele-tampa",
     "title": "Poiana Brașov — Gondola 24/7",
     "shortLabel": "Poiana Gondola",
     "locationLabel": "Poiana Brașov · Carpații Meridionali",
@@ -103,6 +109,8 @@
   {
     "id": "cam-postavarul",
     "cityId": "brasov",
+    "cityZoneId": "muntele-tampa",
+    "cityDistrictId": "muntele-tampa",
     "title": "Masivul Postăvarul — Yager Chalet (1,700 m)",
     "shortLabel": "Postăvarul",
     "locationLabel": "Poiana Brașov · 1,700 m Alpine Ridge",

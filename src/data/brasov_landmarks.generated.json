@@ -1,0 +1,150 @@
+{
+  "projection": {
+    "latCenter": 45.6412,
+    "lonCenter": 25.5915,
+    "kmPerDegLat": 111.32,
+    "kmPerDegLon": 77.829311,
+    "scenePerKm": 2.65,
+    "plinthHalfX": 5.95,
+    "plinthHalfY": 5.45,
+    "plinthCornerR": 1.25
+  },
+  "sectors": [
+    {
+      "id": "centrul-vechi",
+      "name": "Centrul Vechi",
+      "tagline": "Piața Sfatului · Biserica Neagră · Str. Republicii",
+      "lat": 45.6422,
+      "lon": 25.5889,
+      "terrainY": 0.0316
+    },
+    {
+      "id": "muntele-tampa",
+      "name": "Muntele Tâmpa",
+      "tagline": "Semnul BRAȘOV (960 m) · Telecabina Tâmpa",
+      "lat": 45.6346,
+      "lon": 25.5934,
+      "terrainY": 1.4324
+    },
+    {
+      "id": "schei",
+      "name": "Șcheii Brașovului",
+      "tagline": "Poarta Ecaterinei · Prima Școală Românească",
+      "lat": 45.6378,
+      "lon": 25.5836,
+      "terrainY": 0.0794
+    },
+    {
+      "id": "centru-civic",
+      "name": "Centru Civic",
+      "tagline": "Ceasu Rău · Bd. 15 Noiembrie · Parcul Titulescu",
+      "lat": 45.6486,
+      "lon": 25.6038,
+      "terrainY": 0.015
+    }
+  ],
+  "zones": [
+    {
+      "id": "piata-sfatului",
+      "name": "Piața Sfatului",
+      "shortName": "Piața Sfatului",
+      "sector": "Centrul Vechi",
+      "tagline": "Casa Sfatului & Historic Council Square",
+      "lat": 45.64235,
+      "lon": 25.58886,
+      "terrainY": 0.0313,
+      "pinHeight": 0.5913,
+      "cameraOffset": {
+        "x": -1.35,
+        "y": 1.65,
+        "z": -1.95
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "ceasu-rau",
+      "name": "Ceasu Rău · Centru",
+      "shortName": "Ceasu Rău",
+      "sector": "Centru Civic",
+      "tagline": "360° City Panorama & Bd. 15 Noiembrie",
+      "lat": 45.6486,
+      "lon": 25.6038,
+      "terrainY": 0.015,
+      "pinHeight": 0.375,
+      "cameraOffset": {
+        "x": 1.25,
+        "y": 1.85,
+        "z": -2.1
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "muntele-tampa",
+      "name": "Muntele Tâmpa · BRAȘOV",
+      "shortName": "Muntele Tâmpa",
+      "sector": "Muntele Tâmpa",
+      "tagline": "Glowing BRAȘOV Sign (960 m) & Telecabina",
+      "lat": 45.63461,
+      "lon": 25.59333,
+      "terrainY": 1.4303,
+      "pinHeight": 1.8103,
+      "cameraOffset": {
+        "x": -1.15,
+        "y": 1.05,
+        "z": -2.45
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "biserica-neagra",
+      "name": "Biserica Neagră",
+      "shortName": "Biserica Neagră",
+      "sector": "Centrul Vechi",
+      "tagline": "Monumental Gothic Hall Church (1477)",
+      "lat": 45.64106,
+      "lon": 25.58831,
+      "terrainY": 0.0535,
+      "pinHeight": 0.5535,
+      "cameraOffset": {
+        "x": -1.2,
+        "y": 1.45,
+        "z": -1.85
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "poarta-ecaterinei",
+      "name": "Poarta Ecaterinei & Șchei",
+      "shortName": "Poarta Ecaterinei",
+      "sector": "Șchei",
+      "tagline": "Medieval Gate (1559) & Four Turret Spires",
+      "lat": 45.63953,
+      "lon": 25.58609,
+      "terrainY": 0.0586,
+      "pinHeight": 0.4386,
+      "cameraOffset": {
+        "x": -1.25,
+        "y": 1.35,
+        "z": -1.75
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "turnul-alb",
+      "name": "Turnul Alb · Warthe",
+      "shortName": "Turnul Alb",
+      "sector": "Warthe Hill",
+      "tagline": "Panoramic Bastion Overlooking Old Town",
+      "lat": 45.64286,
+      "lon": 25.58647,
+      "terrainY": 0.1783,
+      "pinHeight": 0.5383,
+      "cameraOffset": {
+        "x": -1.15,
+        "y": 1.25,
+        "z": -1.8
+      },
+      "chunk": "central"
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 **Live Demo:** [https://ro3d-romania.cloud.run](https://ro3d-romania.cloud.run)
 
-An interactive, real-time **3D topographic atlas of Romania** built with **Three.js, TypeScript, Vite, and Blender**. Explore Romania's sculpted Carpathian relief and a two-level **3D urban maquette of București (Sectors 1–6 & Sector 6 hero landmarks)** paired with per-fragment astronomical twilight, live batched Open-Meteo weather + European AQI, toggleable EMSC Vrancea seismic activity, and honest 24/7 public panoramic webcams.
+An interactive, real-time **3D topographic atlas of Romania** built with **Three.js, TypeScript, Vite, and Blender**. Explore Romania's sculpted Carpathian relief and **two lazy-loaded 3D urban maquettes — București (Sectors 1–6 & Sector 6 hero landmarks) and Brașov (Mount Tâmpa, glowing `BRAȘOV` sign & medieval Old Town)** — paired with per-fragment astronomical twilight, live batched Open-Meteo weather + European AQI, toggleable EMSC Vrancea seismic activity, and honest 24/7 public panoramic webcams.
 
 ---
 
@@ -10,7 +10,8 @@ An interactive, real-time **3D topographic atlas of Romania** built with **Three
 
 - **Sculpted 3D Relief & Urban Maquettes (Blender Pipeline):**
   - **Romania Relief (`public/models/romania_relief.glb`):** `41,938` triangles, `1.15 MB` — sculpted from `geoBoundaries` ADM0 border geometry + 16 NASA SRTM / Mapzen Terrarium elevation tiles with Carpathian peaks, Transylvanian plateau, carved Danube & 3 Delta arms, Black Sea shelf, and beveled architectural plinth.
-  - **Lazy-Loaded 3D București (`city_bucuresti.glb` + `city_bucuresti_s6.glb`):** `< 48,000` triangles and `< 1.5 MB` each — built from real OpenStreetMap (`ODbL`) footprints, roads, and true Sectors 1–6 administrative boundaries, with custom-sculpted central & **Sector 6** landmarks (*Parcul Drumul Taberei curved lake bridge & Serele Exotice geodesic domes*, *AFI Cotroceni*, *Politehnica UPB Rectorat & Campus Leu ETTI*, *Palatul Parlamentului*, *Arcul de Triumf*, *Ateneul Român*).
+  - **Lazy-Loaded 3D București (`city_bucuresti.glb` + `city_bucuresti_s6.glb`):** `< 48,000` triangles and `< 1.5 MB` each — built from real OpenStreetMap (`ODbL`) footprints, roads, and true Sectors 1–6 administrative boundaries, with custom-sculpted central & **Sector 6** landmarks (*Palatul Parlamentului H-wings & colonnades*, *pierced Arcul de Triumf*, *Ateneul Român ribbed Baroque dome*, *curved Grand Hotel crescent*, *Parcul Drumul Taberei open-arch bridge & 7 Serele Exotice domes*, *AFI Cotroceni ribbed glass dome*, *Politehnica UPB Rectorat & Campus Leu ETTI*).
+  - **Lazy-Loaded 3D Brașov & Mount Tâmpa (`city_brasov.glb`):** `35,058` triangles, `1.37 MB` — sculpted from NASA SRTM zoom-12 elevation tiles and real OpenStreetMap medieval Old Town footprints with pitched Saxon roofs, organic forested Mount Tâmpa (+365 m prominence) & Warthe Hill, glowing 3D **`BRAȘOV`** summit sign, *Telecabina Tâmpa* suspended cable car, *Piața Sfatului & Casa Sfatului*, *Biserica Neagră*, *Poarta Ecaterinei*, *Turnul Alb & Turnul Negru*, and *Bastionul Țesătorilor*.
 - **3-Phase Warm Editorial Visual System & Real Solar Terminator:**
   - Smooth per-fragment astronomical solar shading sweeping east-to-west across Romania (`20.26°E → 29.72°E`, ~38 minutes real sunset offset) with per-city beacon ignition.
   - Three cohesive editorial themes driven by center-of-Romania solar elevation (or manual override in Settings): **Daylight Ceramic**, **Warm Dusk Editorial**, and **Warm Midnight Editorial**, styled with `Newsreader`, `Plus Jakarta Sans`, and `JetBrains Mono` (`tabular-nums`).
