@@ -43,6 +43,8 @@
   {
     "id": "cam-cluj-unirii",
     "cityId": "cluj-napoca",
+    "cityZoneId": "piata-unirii",
+    "cityDistrictId": "centrul-vechi",
     "title": "Piața Unirii — Cluj-Napoca",
     "shortLabel": "Piața Unirii",
     "locationLabel": "Cluj-Napoca · Transilvania",
@@ -55,6 +57,8 @@
   {
     "id": "cam-cluj-blaga",
     "cityId": "cluj-napoca",
+    "cityZoneId": "piata-lucian-blaga",
+    "cityDistrictId": "centrul-vechi",
     "title": "Piața Lucian Blaga — Cluj-Napoca",
     "shortLabel": "Lucian Blaga",
     "locationLabel": "Cluj-Napoca · Transilvania",

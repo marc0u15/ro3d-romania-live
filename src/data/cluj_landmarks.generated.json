@@ -1,0 +1,150 @@
+{
+  "projection": {
+    "latCenter": 46.7705,
+    "lonCenter": 23.5885,
+    "kmPerDegLat": 111.32,
+    "kmPerDegLon": 76.245555,
+    "scenePerKm": 2.65,
+    "plinthHalfX": 5.95,
+    "plinthHalfY": 4.95,
+    "plinthCornerR": 1.2
+  },
+  "sectors": [
+    {
+      "id": "centrul-vechi",
+      "name": "Centrul Vechi",
+      "tagline": "Piața Unirii · Biserica Sf. Mihail · Piața Lucian Blaga",
+      "lat": 46.7698,
+      "lon": 23.5898,
+      "terrainY": 0.2027
+    },
+    {
+      "id": "cetatuia",
+      "name": "Dealul Cetățuia",
+      "tagline": "Belvedere Terrace · Scările Cetățuii · Panorama Someșului",
+      "lat": 46.7742,
+      "lon": 23.5819,
+      "terrainY": 0.6407
+    },
+    {
+      "id": "parcul-central",
+      "name": "Parcul Central & Arena",
+      "tagline": "Parcul Simion Bărnuțiu · Lacul Chios · Cluj Arena & BTarena",
+      "lat": 46.7692,
+      "lon": 23.5752,
+      "terrainY": 0.1693
+    },
+    {
+      "id": "avram-iancu",
+      "name": "Piața Avram Iancu",
+      "tagline": "Teatrul Național · Opera Română · Catedrala Mitropolitană",
+      "lat": 46.7712,
+      "lon": 23.597,
+      "terrainY": 0.1869
+    }
+  ],
+  "zones": [
+    {
+      "id": "piata-unirii",
+      "name": "Piața Unirii · Sf. Mihail",
+      "shortName": "Piața Unirii",
+      "sector": "Centrul Vechi",
+      "tagline": "Biserica Sfântul Mihail (80 m) & Matei Corvin",
+      "lat": 46.76979,
+      "lon": 23.5898,
+      "terrainY": 0.2027,
+      "pinHeight": 0.8627,
+      "cameraOffset": {
+        "x": -1.35,
+        "y": 1.65,
+        "z": 2.05
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "piata-lucian-blaga",
+      "name": "Piața Lucian Blaga",
+      "shortName": "Lucian Blaga",
+      "sector": "Centrul Vechi",
+      "tagline": "BCU Lucian Blaga & Historic University Quarter",
+      "lat": 46.767,
+      "lon": 23.5848,
+      "terrainY": 0.248,
+      "pinHeight": 0.608,
+      "cameraOffset": {
+        "x": -1.25,
+        "y": 1.55,
+        "z": 1.95
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "cetatuia",
+      "name": "Dealul Cetățuia · Belvedere",
+      "shortName": "Cetățuia",
+      "sector": "Dealul Cetățuia",
+      "tagline": "Hilltop Escarpment, Zigzag Stairs & City Panorama",
+      "lat": 46.77423,
+      "lon": 23.58189,
+      "terrainY": 0.6427,
+      "pinHeight": 1.0027,
+      "cameraOffset": {
+        "x": -1.2,
+        "y": 1.3,
+        "z": 2.35
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "cluj-arena",
+      "name": "Cluj Arena & BTarena",
+      "shortName": "Cluj Arena",
+      "sector": "Parcul Central & Arena",
+      "tagline": "Ribbed Oval Stadium & Indoor Arena along Someșul Mic",
+      "lat": 46.7685,
+      "lon": 23.57234,
+      "terrainY": 0.1506,
+      "pinHeight": 0.4906,
+      "cameraOffset": {
+        "x": -1.55,
+        "y": 1.5,
+        "z": 2.15
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "parcul-central",
+      "name": "Parcul Central & Chios",
+      "shortName": "Parcul Central",
+      "sector": "Parcul Central & Arena",
+      "tagline": "Simion Bărnuțiu Park, Cazinoul & Lacul Chios",
+      "lat": 46.76938,
+      "lon": 23.57855,
+      "terrainY": 0.1909,
+      "pinHeight": 0.5109,
+      "cameraOffset": {
+        "x": -1.3,
+        "y": 1.4,
+        "z": 2.0
+      },
+      "chunk": "central"
+    },
+    {
+      "id": "piata-avram-iancu",
+      "name": "Piața Avram Iancu",
+      "shortName": "Avram Iancu",
+      "sector": "Piața Avram Iancu",
+      "tagline": "Teatrul Național / Opera & Catedrala Mitropolitană",
+      "lat": 46.7714,
+      "lon": 23.59734,
+      "terrainY": 0.1741,
+      "pinHeight": 0.5941,
+      "cameraOffset": {
+        "x": 1.35,
+        "y": 1.55,
+        "z": 2.1
+      },
+      "chunk": "central"
+    }
+  ]
+}

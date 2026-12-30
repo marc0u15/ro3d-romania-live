@@ -8,6 +8,7 @@ const EXPECTED_GLB_BYTES: Record<string, number> = {
   '/models/city_bucuresti.glb': 1_400_176,
   '/models/city_bucuresti_s6.glb': 1_053_068,
   '/models/city_brasov.glb': 1_434_140,
+  '/models/city_cluj.glb': 1_362_132,
 };
 
 export interface CityZonePinRecord {

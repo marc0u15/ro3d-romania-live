@@ -19,6 +19,7 @@ export const ROMANIAN_CITIES: readonly RomanianCity[] = [
     region: 'Transilvania',
     coords: { lat: 46.7712, lon: 23.6236 },
     elevationM: 340,
+    has3DCity: true,
     featured: true,
     cameraOffset: { x: -0.6, y: 2.25, z: 2.9 },
   },

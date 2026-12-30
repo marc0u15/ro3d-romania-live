@@ -11,6 +11,12 @@ import {
   BRASOV_PROJECTION,
   brasovLatLonToScene,
 } from './brasov';
+import {
+  CLUJ_CAMERA_ZONES,
+  CLUJ_DISTRICTS,
+  CLUJ_PROJECTION,
+  clujLatLonToScene,
+} from './cluj';
 import type { City3DConfig } from './types';
 
 /**
@@ -61,6 +67,24 @@ export const CITY_3D_REGISTRY: Readonly<Record<string, City3DConfig>> = {
     sectors: BRASOV_DISTRICTS,
     zones: BRASOV_CAMERA_ZONES,
     latLonToScene: brasovLatLonToScene,
+  },
+  'cluj-napoca': {
+    id: 'cluj-napoca',
+    name: 'Cluj-Napoca',
+    elevationM: 340,
+    baseModelUrl: '/models/city_cluj.glb',
+    lodMacroLabel: 'MACRO · 4 DISTRICTS',
+    plinthHalfX: CLUJ_PROJECTION.plinthHalfX,
+    plinthHalfY: CLUJ_PROJECTION.plinthHalfY,
+    liveFallbackZoneId: 'piata-unirii',
+    liveFallbackLabel: '● Switch to Piața Unirii 24/7 Live Cam →',
+    detailChunks: [],
+    // Hero SSW aerial looking NNE across Cluj Arena, Parcul Central, Piața Unirii & Cetățuia hill!
+    macroCameraPos: { x: -2.6, y: 5.4, z: 7.4 },
+    macroCameraTarget: { x: -0.45, y: 0.25, z: -0.15 },
+    sectors: CLUJ_DISTRICTS,
+    zones: CLUJ_CAMERA_ZONES,
+    latLonToScene: clujLatLonToScene,
   },
 };
 

@@ -8,3 +8,5 @@ blender/*.blend1
 blender/*.blend2
 blender/renders/
 blender/__pycache__/
+blender/data/dem_cluj_z12/
+blender/data/cluj_osm.json
