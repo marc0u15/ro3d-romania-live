@@ -2,7 +2,7 @@
 
 **Live Demo:** [https://ro3d-romania.cloud.run](https://ro3d-romania.cloud.run)
 
-An interactive, real-time **3D topographic atlas of Romania** built with **Three.js, TypeScript, Vite, and Blender**. Explore Romania's sculpted Carpathian relief and **two lazy-loaded 3D urban maquettes — București (Sectors 1–6 & Sector 6 hero landmarks) and Brașov (Mount Tâmpa, glowing `BRAȘOV` sign & medieval Old Town)** — paired with per-fragment astronomical twilight, live batched Open-Meteo weather + European AQI, toggleable EMSC Vrancea seismic activity, and honest 24/7 public panoramic webcams.
+An interactive, real-time **3D topographic atlas of Romania** built with **Three.js, TypeScript, Vite, and Blender**. Explore Romania's sculpted Carpathian relief and **three lazy-loaded 3D urban maquettes — București (Sectors 1–6 & Sector 6 hero landmarks), Brașov (Mount Tâmpa, glowing `BRAȘOV` sign & medieval Old Town), and Cluj-Napoca (Dealul Cetățuia, Someșul Mic & Old Town)** — paired with per-fragment astronomical twilight, interactive 3D Carpathian route elevation profiles, Cinematic Auto-Tour, clean Postcard PNG exports, live batched Open-Meteo weather + European AQI, toggleable EMSC Vrancea seismic activity, and honest 24/7 public panoramic webcams.
 
 ---
 
@@ -12,6 +12,11 @@ An interactive, real-time **3D topographic atlas of Romania** built with **Three
   - **Romania Relief (`public/models/romania_relief.glb`):** `41,938` triangles, `1.15 MB` — sculpted from `geoBoundaries` ADM0 border geometry + 16 NASA SRTM / Mapzen Terrarium elevation tiles with Carpathian peaks, Transylvanian plateau, carved Danube & 3 Delta arms, Black Sea shelf, and beveled architectural plinth.
   - **Lazy-Loaded 3D București (`city_bucuresti.glb` + `city_bucuresti_s6.glb`):** `< 48,000` triangles and `< 1.5 MB` each — built from real OpenStreetMap (`ODbL`) footprints, roads, and true Sectors 1–6 administrative boundaries, with custom-sculpted central & **Sector 6** landmarks (*Palatul Parlamentului H-wings & colonnades*, *pierced Arcul de Triumf*, *Ateneul Român ribbed Baroque dome*, *curved Grand Hotel crescent*, *Parcul Drumul Taberei open-arch bridge & 7 Serele Exotice domes*, *AFI Cotroceni ribbed glass dome*, *Politehnica UPB Rectorat & Campus Leu ETTI*).
   - **Lazy-Loaded 3D Brașov & Mount Tâmpa (`city_brasov.glb`):** `35,058` triangles, `1.37 MB` — sculpted from NASA SRTM zoom-12 elevation tiles and real OpenStreetMap medieval Old Town footprints with pitched Saxon roofs, organic forested Mount Tâmpa (+365 m prominence) & Warthe Hill, glowing 3D **`BRAȘOV`** summit sign, *Telecabina Tâmpa* suspended cable car, *Piața Sfatului & Casa Sfatului*, *Biserica Neagră*, *Poarta Ecaterinei*, *Turnul Alb & Turnul Negru*, and *Bastionul Țesătorilor*.
+  - **Lazy-Loaded 3D Cluj-Napoca (`city_cluj.glb`):** `32,459` triangles, `1.30 MB` — sculpted from NASA SRTM zoom-12 elevation data and real OpenStreetMap geometry featuring the carved *Someșul Mic* valley & OSM-snapped bridges (*Podul Garibaldi*, *Podul Napoca*, *Podul Elisabeta*), *Dealul Cetățuia* escarpment with zigzag stairs, Belvedere terrace & cross, ribbed *Cluj Arena* & *BTarena*, *Parcul Central & Lacul Chios* with *Cazinoul*, *Piața Unirii* (*Biserica Sfântul Mihail* 80 m spire & *Matei Corvin*), and *Piața Avram Iancu* (*Teatrul Național / Opera* & *Catedrala Mitropolitană*).
+- **Interactive Spatial Tools (`v1.3.0`):**
+  - **3D Route Arc & Real Carpathian Elevation Profile (`⛰ Route`):** Raycasts 96 points directly onto the NASA SRTM `Romania_Terrain` mesh (zero external elevation APIs) to render an elevated terracotta-to-gold spline arc, ground trace, and interactive SVG cross-section synced to a live 3D ridge scrubber.
+  - **Cinematic Auto-Tour (`▶ Tour`):** Smoothly flies across 7 iconic Romanian highlights (*București, Brașov, Cluj-Napoca, Sibiu, Transfăgărășan, Timișoara, Constanța*) with pause/next/stop controls and `Reduce Motion` compliance.
+  - **Clean Postcard PNG Export (`📷`) & Release Notes (`✦ What's New`):** One-click clean WebGL snapshot with an editorial corner stamp (zero HUD chrome, zero ongoing `preserveDrawingBuffer` FPS cost) plus an in-app changelog modal.
 - **3-Phase Warm Editorial Visual System & Real Solar Terminator:**
   - Smooth per-fragment astronomical solar shading sweeping east-to-west across Romania (`20.26°E → 29.72°E`, ~38 minutes real sunset offset) with per-city beacon ignition.
   - Three cohesive editorial themes driven by center-of-Romania solar elevation (or manual override in Settings): **Daylight Ceramic**, **Warm Dusk Editorial**, and **Warm Midnight Editorial**, styled with `Newsreader`, `Plus Jakarta Sans`, and `JetBrains Mono` (`tabular-nums`).
@@ -42,9 +47,9 @@ ro3d-romania-live/
     ├── main.ts               # Bootstrap, WebGL fallback, audio & settings wiring
     ├── styles.css            # 3-phase warm editorial CSS design tokens & 5-slot floating HUD
     ├── data/                 # WGS84 projection math, 26 Romanian cities, 3D city registry, cameras
-    ├── scene/                # Stage, RomaniaMap shader, CityScene, CityBeacons, WeatherFX, SeismicLayer
+    ├── scene/                # Stage, RomaniaMap shader, CityScene, CityBeacons, WeatherFX, SeismicLayer, RouteArcLayer
     ├── services/             # Open-Meteo weather+AQI, EMSC seismic, Windy client, Web Audio, settings
-    └── ui/                   # Hud, CityPanel, MultiCamWall, SettingsPopover, AboutModal
+    └── ui/                   # Hud, CityPanel, MultiCamWall, RouteCard, SettingsPopover, AboutModal, WhatsNewModal
 ```
 
 ---

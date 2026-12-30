@@ -19,15 +19,24 @@ import type {
   CitySubView,
   HoverTooltipState,
   LoadingProgressState,
+  PostcardMeta,
   SceneMode,
+  TourState,
 } from '../scene/Stage';
+import type { RouteProfileData } from '../scene/RouteArcLayer';
 import {
   formatFractionalHour,
   getBucharestNowParts,
   type CityWeather,
 } from '../services/weather';
 import { CityPanel, MultiCamWall } from './CityPanel';
-import { AboutModal, SettingsPopover } from './Overlays';
+import {
+  AboutModal,
+  SettingsPopover,
+  WhatsNewModal,
+  hasUnseenWhatsNew,
+} from './Overlays';
+import { RouteCard } from './RouteCard';
 import type { AppSettings } from '../services/settings';
 
 export interface HudOptions {
@@ -43,11 +52,18 @@ export interface HudOptions {
   onToggleWeatherFx: (enabled: boolean) => void;
   onToggleSeismic: (enabled: boolean) => void;
   onToggleLive247Only: (enabled: boolean) => void;
+  onToggleRoute: (enabled: boolean) => void;
+  onSelectRoute: (fromId: string, toId: string) => void;
+  onHoverRouteRatio: (t: number | null) => void;
+  onToggleTour: () => void;
+  onTourTogglePause: () => void;
+  onTourNext: () => void;
+  onTourStop: () => void;
+  onCapturePostcard: (meta: PostcardMeta) => boolean;
   onEnter3DCity: (cityId: string) => void;
   onToggleMute: () => void;
   onSettingsChange: (settings: AppSettings) => void;
   onSelectTap: () => void;
-  onRandomTeleport: () => void;
   onResetOverview: () => void;
   onCityBackStep: (isPanelOpen: boolean) => void;
 }
@@ -71,6 +87,9 @@ export class Hud {
   private weatherFxEnabled = true;
   private seismicEnabled = false;
   private live247Only = false;
+  private routeActive = false;
+  private tourActive = false;
+  private currentSolarMoodLabel = 'Warm Midnight';
   private isLiveSolar = true;
   private filteredCities: RomanianCity[] = [];
   private weatherMap: ReadonlyMap<string, CityWeather> = new Map();
@@ -79,24 +98,36 @@ export class Hud {
   private multiCamWall: MultiCamWall | null = null;
   private settingsPopover: SettingsPopover | null = null;
   private aboutModal: AboutModal | null = null;
+  private whatsNewModal: WhatsNewModal | null = null;
+  private routeCard: RouteCard | null = null;
   private currentSettings: AppSettings;
 
   private brandTitleEl: HTMLSpanElement | null = null;
   private clockEl: HTMLSpanElement | null = null;
   private lodBadgeEl: HTMLSpanElement | null = null;
   private liveFilterBtn: HTMLButtonElement | null = null;
+  private routeBtn: HTMLButtonElement | null = null;
+  private tourBtn: HTMLButtonElement | null = null;
   private quickRowEl: HTMLElement | null = null;
 
+  private whatsNewBtn: HTMLButtonElement | null = null;
+  private whatsNewDotEl: HTMLSpanElement | null = null;
   private weatherFxBtn: HTMLButtonElement | null = null;
   private seismicBtn: HTMLButtonElement | null = null;
   private multiCamBtn: HTMLButtonElement | null = null;
   private shareBtn: HTMLButtonElement | null = null;
+  private postcardBtn: HTMLButtonElement | null = null;
   private muteBtn: HTMLButtonElement | null = null;
   private settingsBtn: HTMLButtonElement | null = null;
   private aboutBtn: HTMLButtonElement | null = null;
   private actionBtn: HTMLButtonElement | null = null;
   private actionIconEl: HTMLSpanElement | null = null;
   private actionLabelEl: HTMLSpanElement | null = null;
+
+  private tourBarEl: HTMLDivElement | null = null;
+  private tourStepEl: HTMLSpanElement | null = null;
+  private tourCityEl: HTMLSpanElement | null = null;
+  private tourPauseBtn: HTMLButtonElement | null = null;
 
   private countryDockEl: HTMLDivElement | null = null;
   private cityBottomDockEl: HTMLDivElement | null = null;
@@ -135,6 +166,7 @@ export class Hud {
 
   private clockIntervalId: number | null = null;
   private shareResetTimeoutId: number | null = null;
+  private postcardResetTimeoutId: number | null = null;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onDocPointerDownBound: (e: PointerEvent) => void;
@@ -271,26 +303,73 @@ export class Hud {
     });
     this.liveFilterBtn = liveFilterBtn;
 
-    slotTopLeft.append(brandPill, liveFilterBtn);
+    const routeBtn = document.createElement('button');
+    routeBtn.type = 'button';
+    routeBtn.className = 'hud-pill hud-control-btn hud-route-btn';
+    routeBtn.setAttribute('aria-pressed', 'false');
+    routeBtn.title = '3D Route Arc & Real Carpathian Elevation Profile';
+    routeBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">⛰</span><span class="hud-btn-text">Route</span>`;
+    routeBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.cityPanel?.close();
+      this.options.onToggleRoute(!this.routeActive);
+    });
+    this.routeBtn = routeBtn;
+
+    const tourBtn = document.createElement('button');
+    tourBtn.type = 'button';
+    tourBtn.className = 'hud-pill hud-control-btn hud-tour-btn';
+    tourBtn.setAttribute('aria-pressed', 'false');
+    tourBtn.title = 'Start Cinematic Auto-Tour across 7 Romanian highlights';
+    tourBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">▶</span><span class="hud-btn-text">Tour</span>`;
+    tourBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.cityPanel?.close();
+      this.options.onToggleTour();
+    });
+    this.tourBtn = tourBtn;
+
+    slotTopLeft.append(brandPill, liveFilterBtn, routeBtn, tourBtn);
 
     // -------------------------------------------------------------------------
-    // SLOT 2: TOP-RIGHT (Random Teleport, Multi-Cam Wall, Weather FX, Share, Back)
+    // SLOT 2: TOP-RIGHT (What's New, Multi-Cam, Weather FX, Seismic, Share, Postcard, Mute, Settings, About, Back)
     // -------------------------------------------------------------------------
     const slotTopRight = document.createElement('div');
     slotTopRight.className = 'hud-slot hud-slot-top-right';
 
-    const randomBtn = document.createElement('button');
-    randomBtn.type = 'button';
-    randomBtn.className = 'hud-pill hud-control-btn';
-    randomBtn.title = 'Fly to a random Romanian city';
-    randomBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">🎲</span><span class="hud-btn-text">Random</span>`;
-    randomBtn.addEventListener('click', () => {
+    const whatsNewBtn = document.createElement('button');
+    whatsNewBtn.type = 'button';
+    whatsNewBtn.className = 'hud-pill hud-control-btn hud-whatsnew-btn';
+    whatsNewBtn.setAttribute('aria-haspopup', 'dialog');
+    whatsNewBtn.setAttribute('aria-pressed', 'false');
+    whatsNewBtn.title = "What's New in RO3D // România Live";
+
+    const wnIcon = document.createElement('span');
+    wnIcon.className = 'hud-control-btn__icon';
+    wnIcon.setAttribute('aria-hidden', 'true');
+    wnIcon.textContent = '✦';
+
+    const wnLabel = document.createElement('span');
+    wnLabel.className = 'hud-btn-text';
+    wnLabel.textContent = "What's New";
+
+    const wnDot = document.createElement('span');
+    wnDot.className = 'hud-whatsnew-dot';
+    wnDot.setAttribute('aria-hidden', 'true');
+    if (hasUnseenWhatsNew()) wnDot.classList.add('is-unseen');
+    this.whatsNewDotEl = wnDot;
+
+    whatsNewBtn.append(wnIcon, wnLabel, wnDot);
+    whatsNewBtn.addEventListener('click', () => {
       this.options.onSelectTap();
       this.multiCamWall?.close();
       this.settingsPopover?.close();
       this.aboutModal?.close();
-      this.options.onRandomTeleport();
+      this.whatsNewModal?.toggle();
+      this.whatsNewDotEl?.classList.remove('is-unseen');
+      this.syncWhatsNewButton();
     });
+    this.whatsNewBtn = whatsNewBtn;
 
     const multiCamBtn = document.createElement('button');
     multiCamBtn.type = 'button';
@@ -303,6 +382,7 @@ export class Hud {
         this.cityPanel?.close();
         this.settingsPopover?.close();
         this.aboutModal?.close();
+        this.whatsNewModal?.close();
       }
       this.multiCamWall?.toggle();
       this.syncMultiCamButton();
@@ -352,6 +432,18 @@ export class Hud {
     });
     this.shareBtn = shareBtn;
 
+    const postcardBtn = document.createElement('button');
+    postcardBtn.type = 'button';
+    postcardBtn.className = 'hud-pill hud-control-btn hud-icon-pill hud-postcard-btn';
+    postcardBtn.setAttribute('aria-label', 'Save Postcard PNG');
+    postcardBtn.title = 'Save clean Postcard PNG (no HUD)';
+    postcardBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">📷</span>`;
+    postcardBtn.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.triggerPostcardExport();
+    });
+    this.postcardBtn = postcardBtn;
+
     const muteBtn = document.createElement('button');
     muteBtn.type = 'button';
     muteBtn.className = 'hud-pill hud-control-btn hud-icon-pill';
@@ -373,6 +465,7 @@ export class Hud {
       e.stopPropagation();
       this.options.onSelectTap();
       this.aboutModal?.close();
+      this.whatsNewModal?.close();
       this.multiCamWall?.close();
       this.settingsPopover?.toggle();
       this.syncSettingsButton();
@@ -387,6 +480,7 @@ export class Hud {
     aboutBtn.addEventListener('click', () => {
       this.options.onSelectTap();
       this.settingsPopover?.close();
+      this.whatsNewModal?.close();
       this.multiCamWall?.close();
       this.aboutModal?.toggle();
       this.syncAboutButton();
@@ -425,11 +519,12 @@ export class Hud {
     this.actionLabelEl = actionLabel;
 
     slotTopRight.append(
-      randomBtn,
+      whatsNewBtn,
       multiCamBtn,
       weatherFxBtn,
       seismicBtn,
       shareBtn,
+      postcardBtn,
       muteBtn,
       settingsBtn,
       aboutBtn,
@@ -581,7 +676,59 @@ export class Hud {
     this.cityZonesBarEl = cityZonesBar;
 
     cityBottomDock.append(citySectorsBar, cityZonesBar);
-    slotBottomCenter.append(solarPill, countryDock, cityBottomDock);
+
+    // Floating Cinematic Auto-Tour Bar (shown only while Tur România is active)
+    const tourBar = document.createElement('div');
+    tourBar.className = 'hud-pill hud-tour-bar';
+    tourBar.setAttribute('role', 'region');
+    tourBar.setAttribute('aria-label', 'Cinematic Auto-Tour controls');
+
+    const tourDot = document.createElement('span');
+    tourDot.className = 'hud-tour-bar__dot';
+    tourDot.setAttribute('aria-hidden', 'true');
+
+    const tourStep = document.createElement('span');
+    tourStep.className = 'hud-tour-bar__step';
+    tourStep.textContent = 'TOUR · 1/7';
+    this.tourStepEl = tourStep;
+
+    const tourCity = document.createElement('span');
+    tourCity.className = 'hud-tour-bar__city';
+    tourCity.textContent = 'București';
+    this.tourCityEl = tourCity;
+
+    const tourPause = document.createElement('button');
+    tourPause.type = 'button';
+    tourPause.className = 'hud-tour-bar__btn';
+    tourPause.textContent = 'Pause';
+    tourPause.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.options.onTourTogglePause();
+    });
+    this.tourPauseBtn = tourPause;
+
+    const tourNext = document.createElement('button');
+    tourNext.type = 'button';
+    tourNext.className = 'hud-tour-bar__btn';
+    tourNext.textContent = 'Next →';
+    tourNext.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.options.onTourNext();
+    });
+
+    const tourStop = document.createElement('button');
+    tourStop.type = 'button';
+    tourStop.className = 'hud-tour-bar__btn is-stop';
+    tourStop.textContent = 'Stop';
+    tourStop.addEventListener('click', () => {
+      this.options.onSelectTap();
+      this.options.onTourStop();
+    });
+
+    tourBar.append(tourDot, tourStep, tourCity, tourPause, tourNext, tourStop);
+    this.tourBarEl = tourBar;
+
+    slotBottomCenter.append(tourBar, solarPill, countryDock, cityBottomDock);
 
     // -------------------------------------------------------------------------
     // SLOT 4: RIGHT (Glassmorphic City Live Panel Drawer)
@@ -728,6 +875,23 @@ export class Hud {
       this.syncAboutButton();
     });
 
+    this.whatsNewModal = new WhatsNewModal(this.root, () => {
+      this.syncWhatsNewButton();
+    });
+
+    this.routeCard = new RouteCard(this.root, this.options.cities, {
+      onRouteSelect: (fromId, toId) => {
+        this.options.onSelectRoute(fromId, toId);
+      },
+      onHoverRatio: (t) => {
+        this.options.onHoverRouteRatio(t);
+      },
+      onClose: () => {
+        this.options.onToggleRoute(false);
+      },
+      onSelectTap: () => this.options.onSelectTap(),
+    });
+
     this.syncMuteButton();
     this.syncWeatherFxButton();
     this.syncSeismicButton();
@@ -866,6 +1030,69 @@ export class Hud {
     this.aboutBtn?.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
 
+  private syncWhatsNewButton(): void {
+    const active = this.whatsNewModal?.isOpen() ?? false;
+    this.whatsNewBtn?.classList.toggle('is-active', active);
+    this.whatsNewBtn?.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
+  private triggerPostcardExport(): void {
+    const title =
+      this.mode === 'city' && this.activeCityConfig
+        ? `${this.activeCityConfig.name} 3D`
+        : 'România Topographic Relief';
+    const ok = this.options.onCapturePostcard({
+      title,
+      subtitle: this.currentSolarMoodLabel,
+      slug: this.mode === 'city' && this.activeCityConfig ? this.activeCityConfig.id : 'romania',
+    });
+    if (!ok || !this.postcardBtn) return;
+
+    this.postcardBtn.classList.add('is-saved');
+    this.postcardBtn.title = 'Saved ✓';
+    this.postcardBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">✓</span>`;
+    if (this.postcardResetTimeoutId !== null) window.clearTimeout(this.postcardResetTimeoutId);
+    this.postcardResetTimeoutId = window.setTimeout(() => {
+      if (!this.postcardBtn) return;
+      this.postcardBtn.classList.remove('is-saved');
+      this.postcardBtn.title = 'Save clean Postcard PNG (no HUD)';
+      this.postcardBtn.innerHTML = `<span class="hud-control-btn__icon" aria-hidden="true">📷</span>`;
+      this.postcardResetTimeoutId = null;
+    }, 1600);
+  }
+
+  public setRouteProfile(profile: RouteProfileData | null): void {
+    this.routeActive = profile !== null && this.mode === 'country';
+    document.documentElement.classList.toggle('is-route-open', this.routeActive);
+    this.routeBtn?.classList.toggle('is-active', this.routeActive);
+    this.routeBtn?.setAttribute('aria-pressed', this.routeActive ? 'true' : 'false');
+    if (profile && this.mode === 'country') {
+      this.cityPanel?.close();
+      this.routeCard?.show(profile);
+    } else {
+      this.routeCard?.close();
+    }
+    this.syncActionButton();
+  }
+
+  public setTourState(state: TourState): void {
+    this.tourActive = state.active && this.mode === 'country';
+    this.tourBtn?.classList.toggle('is-active', this.tourActive);
+    this.tourBtn?.setAttribute('aria-pressed', this.tourActive ? 'true' : 'false');
+    if (this.tourBarEl) {
+      this.tourBarEl.classList.toggle('is-visible', this.tourActive);
+    }
+    if (this.tourStepEl) {
+      this.tourStepEl.textContent = `TOUR · ${state.index + 1}/${state.total}`;
+    }
+    if (this.tourCityEl) {
+      this.tourCityEl.textContent = state.cityName;
+    }
+    if (this.tourPauseBtn) {
+      this.tourPauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
+    }
+  }
+
   private syncMuteButton(): void {
     if (!this.muteBtn) return;
     const muted = this.currentSettings.muted || this.currentSettings.volume === 0;
@@ -945,6 +1172,12 @@ export class Hud {
       this.solarPhaseEl.textContent = label;
       this.solarPhaseEl.dataset.phase = solar.hudTheme;
     }
+    this.currentSolarMoodLabel =
+      solar.hudTheme === 'day'
+        ? 'Daylight Ceramic'
+        : solar.hudTheme === 'twilight'
+          ? 'Warm Dusk'
+          : 'Warm Midnight';
     if (this.solarLiveBtn) {
       this.solarLiveBtn.classList.toggle('is-live', solar.isLive);
     }
@@ -1182,6 +1415,23 @@ export class Hud {
     }
     if (this.liveFilterBtn) {
       this.liveFilterBtn.classList.toggle('is-hidden', isCity);
+    }
+    if (this.routeBtn) {
+      this.routeBtn.classList.toggle('is-hidden', isCity);
+    }
+    if (this.tourBtn) {
+      this.tourBtn.classList.toggle('is-hidden', isCity);
+    }
+    if (isCity) {
+      this.routeActive = false;
+      document.documentElement.classList.remove('is-route-open');
+      this.routeBtn?.classList.remove('is-active');
+      this.routeBtn?.setAttribute('aria-pressed', 'false');
+      this.routeCard?.close();
+      this.tourActive = false;
+      this.tourBtn?.classList.remove('is-active');
+      this.tourBtn?.setAttribute('aria-pressed', 'false');
+      this.tourBarEl?.classList.remove('is-visible');
     }
     if (this.countryDockEl) {
       this.countryDockEl.classList.toggle('is-hidden', isCity);
@@ -1492,6 +1742,10 @@ export class Hud {
     if (event.key !== 'Escape') return;
 
     // 1. Modals & popovers take top ESC priority
+    if (this.whatsNewModal?.isOpen()) {
+      this.whatsNewModal.close();
+      return;
+    }
     if (this.aboutModal?.isOpen()) {
       this.aboutModal.close();
       return;
@@ -1510,14 +1764,23 @@ export class Hud {
       this.searchInputEl?.blur();
       return;
     }
-    // 3. Inside 3D București: 2-Step ESC (Sector/Zone/Panel -> București Overview -> România)
+    // 3. Active Route mode or Auto-Tour exits cleanly in Country view
+    if (this.mode === 'country' && this.routeActive) {
+      this.options.onToggleRoute(false);
+      return;
+    }
+    if (this.mode === 'country' && this.tourActive) {
+      this.options.onTourStop();
+      return;
+    }
+    // 4. Inside 3D City: 2-Step ESC (Sector/Zone/Panel -> City Overview -> România)
     if (this.mode === 'city') {
       const panelOpen = this.cityPanel?.isOpen() ?? false;
       this.cityPanel?.close();
       this.options.onCityBackStep(panelOpen);
       return;
     }
-    // 4. Country view: close panel & reset overview
+    // 5. Country view: close panel & reset overview
     this.cityPanel?.close();
     this.options.onResetOverview();
   }
@@ -1531,6 +1794,10 @@ export class Hud {
       window.clearTimeout(this.shareResetTimeoutId);
       this.shareResetTimeoutId = null;
     }
+    if (this.postcardResetTimeoutId !== null) {
+      window.clearTimeout(this.postcardResetTimeoutId);
+      this.postcardResetTimeoutId = null;
+    }
     if (this.loadingHideTimerId !== null) {
       window.clearTimeout(this.loadingHideTimerId);
       this.loadingHideTimerId = null;
@@ -1539,6 +1806,9 @@ export class Hud {
     this.multiCamWall?.dispose();
     this.settingsPopover?.dispose();
     this.aboutModal?.dispose();
+    this.whatsNewModal?.dispose();
+    this.routeCard?.dispose();
+    document.documentElement.classList.remove('is-route-open');
     window.removeEventListener('keydown', this.onKeyDownBound);
     document.removeEventListener('pointerdown', this.onDocPointerDownBound);
     this.quickCityButtons.clear();

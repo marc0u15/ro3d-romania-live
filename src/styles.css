@@ -274,6 +274,8 @@
 :root[data-reduce-transparency='true'] .settings-popover,
 :root[data-reduce-transparency='true'] .multicam-backdrop,
 :root[data-reduce-transparency='true'] .about-backdrop,
+:root[data-reduce-transparency='true'] .route-card,
+:root[data-reduce-transparency='true'] .hud-tour-bar,
 :root[data-reduce-transparency='true'] .hud-transition-veil,
 :root[data-reduce-transparency='true'] .hud-loading-pill {
   backdrop-filter: none !important;
@@ -2846,6 +2848,435 @@ body,
   color: var(--text-secondary);
 }
 
+/* ============================================================================
+   v1.3.0: WHAT'S NEW MODAL, ROUTE & ELEVATION CARD, TOUR BAR & POSTCARD BTN
+   ============================================================================ */
+.hud-whatsnew-btn {
+  position: relative;
+}
+
+.hud-whatsnew-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-terracotta);
+  box-shadow: var(--shadow-glow-live);
+  flex-shrink: 0;
+  animation: pulse-beacon 2.2s ease-in-out infinite;
+}
+
+.hud-whatsnew-dot.is-unseen {
+  display: inline-block;
+}
+
+.hud-postcard-btn.is-saved {
+  border-color: var(--border-accent);
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+}
+
+.hud-route-btn.is-hidden,
+.hud-tour-btn.is-hidden {
+  display: none;
+}
+
+/* What's New Changelog Modal */
+.whatsnew-modal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(82vh, 720px);
+  display: flex;
+  flex-direction: column;
+}
+
+.whatsnew-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.whatsnew-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 15px;
+  border-radius: var(--radius-tile);
+  background: var(--surface-card-inner);
+  border: 1px solid var(--border-subtle);
+}
+
+.whatsnew-entry__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.whatsnew-entry__version {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--border-accent);
+  color: var(--accent-primary);
+}
+
+.whatsnew-entry__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 1;
+  min-width: 160px;
+}
+
+.whatsnew-entry__badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-terracotta-soft);
+  border: 1px solid var(--border-live);
+  color: var(--accent-terracotta);
+}
+
+.whatsnew-entry__list {
+  margin: 0;
+  padding-left: 17px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* 3D Route & Carpathian Elevation Profile Card (Concentric --radius-card: 18px) */
+.route-card {
+  position: fixed;
+  top: 76px;
+  left: 20px;
+  z-index: 16;
+  width: 356px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 16px 15px;
+  border-radius: var(--radius-card);
+  background: var(--surface-glass-strong);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(var(--blur-glass-strong));
+  -webkit-backdrop-filter: blur(var(--blur-glass-strong));
+  box-shadow: var(--shadow-drawer);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-10px);
+  transition:
+    opacity 200ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.route-card.is-open {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.route-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.route-card__title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.route-card__kicker {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--accent-terracotta);
+}
+
+.route-card__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.route-card__pickers {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+}
+
+.route-card__select {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-item);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-level-2);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.route-card__select:hover {
+  border-color: var(--border-hover);
+}
+
+.route-card__select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.route-card__swap-btn {
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-item);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card-inner);
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.route-card__swap-btn:hover {
+  border-color: var(--border-hover);
+  background: var(--state-hover);
+  color: var(--accent-primary);
+}
+
+.route-card__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.route-card__preset-btn {
+  appearance: none;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card-inner);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.route-card__preset-btn:hover {
+  border-color: var(--border-accent);
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+}
+
+.route-card__metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-divider);
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.route-card__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.route-card__metric-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.route-card__metric-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.route-card__chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.route-card__chart-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.route-card__scrub-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--accent-primary);
+}
+
+.route-card__chart-wrap {
+  border-radius: var(--radius-item);
+  background: var(--surface-card-inner);
+  border: 1px solid var(--border-subtle);
+  padding: 6px 6px 4px;
+  touch-action: none;
+}
+
+.route-card__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+}
+
+.route-svg__axis {
+  stroke: var(--border-divider);
+  stroke-width: 1;
+}
+
+.route-svg__grid {
+  stroke: var(--border-subtle);
+  stroke-dasharray: 2 3;
+  stroke-width: 1;
+}
+
+.route-svg__peak-dot {
+  fill: var(--accent-primary);
+}
+
+.route-svg__peak-lbl {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  fill: var(--accent-primary);
+}
+
+.route-svg__end-lbl {
+  font-family: var(--font-sans);
+  font-size: 8.5px;
+  fill: var(--text-muted);
+}
+
+.route-svg__hover-line {
+  stroke: var(--accent-primary);
+  stroke-width: 1.2;
+  stroke-dasharray: 2 2;
+  pointer-events: none;
+}
+
+.route-svg__hover-dot {
+  fill: var(--accent-terracotta);
+  stroke: var(--surface-glass-strong);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+/* Floating Cinematic Auto-Tour Bar */
+.hud-tour-bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  pointer-events: auto;
+}
+
+.hud-tour-bar.is-visible {
+  display: inline-flex;
+}
+
+.hud-tour-bar__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-terracotta);
+  box-shadow: var(--shadow-glow-live);
+  animation: pulse-beacon 1.8s ease-in-out infinite;
+}
+
+.hud-tour-bar__step {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--accent-primary);
+}
+
+.hud-tour-bar__city {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  padding-right: 4px;
+}
+
+.hud-tour-bar__btn {
+  appearance: none;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card-inner);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.hud-tour-bar__btn:hover {
+  border-color: var(--border-hover);
+  background: var(--state-hover);
+  color: var(--text-primary);
+}
+
+.hud-tour-bar__btn.is-stop:hover {
+  border-color: var(--border-live);
+  background: var(--accent-terracotta-soft);
+  color: var(--accent-terracotta);
+}
+
 /* Mobile bottom-sheet drag handle zone (hidden on desktop) */
 .city-panel__sheet-handle-wrap {
   display: none;
@@ -2883,7 +3314,10 @@ body,
 .city-panel__jump-live-btn:focus-visible,
 .settings-seg-btn:focus-visible,
 .settings-switch:focus-visible,
-.multicam-tile__poster:focus-visible {
+.multicam-tile__poster:focus-visible,
+.route-card__swap-btn:focus-visible,
+.route-card__preset-btn:focus-visible,
+.hud-tour-bar__btn:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -2973,20 +3407,43 @@ button:disabled {
 }
 
 @media (max-width: 767px) {
-  /* Single-row non-overlapping mobile top bar across overview, CityPanel & 3D București */
+  /* Single-row non-overlapping mobile top bar across overview, CityPanel & 3D Cities */
   .hud-slot-top-left {
     top: calc(10px + env(safe-area-inset-top, 0px));
     left: 10px;
-    max-width: 132px;
+    max-width: 152px;
     flex-wrap: nowrap;
-    gap: 5px;
+    gap: 4px;
   }
   .hud-slot-top-right {
     top: calc(10px + env(safe-area-inset-top, 0px));
     right: 10px;
-    max-width: calc(100vw - 146px);
+    max-width: calc(100vw - 166px);
     flex-wrap: nowrap;
     gap: 3px;
+  }
+  .hud-tour-btn {
+    display: none !important;
+  }
+  .route-card {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: none;
+    max-height: 60vh;
+    border-radius: 20px;
+    transform: translateY(20px);
+  }
+  .route-card.is-open {
+    transform: translateY(0);
+  }
+  .hud-tour-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 5px 8px;
+    gap: 6px;
   }
   .hud-brand {
     padding: 6px 9px;
@@ -3176,14 +3633,17 @@ button:disabled {
     font-size: 11px;
   }
 
-  /* Hide bottom dock & signature cleanly while mobile bottom-sheet CityPanel is open */
+  /* Hide bottom dock & signature cleanly while mobile bottom-sheet CityPanel or RouteCard is open */
   html.is-panel-open .hud-slot-bottom-center,
-  html.is-panel-open .hud-slot-bottom-right {
+  html.is-panel-open .hud-slot-bottom-right,
+  html.is-route-open .hud-slot-bottom-center,
+  html.is-route-open .hud-slot-bottom-right {
     opacity: 0;
     pointer-events: none;
     transform: translateX(-50%) translateY(16px);
   }
-  html.is-panel-open .hud-slot-bottom-right {
+  html.is-panel-open .hud-slot-bottom-right,
+  html.is-route-open .hud-slot-bottom-right {
     transform: translateY(10px);
   }
 
@@ -3256,11 +3716,14 @@ button:disabled {
 }
 
 :root[data-reduce-motion='true'] .hud-brand__dot,
+:root[data-reduce-motion='true'] .hud-whatsnew-dot,
+:root[data-reduce-motion='true'] .hud-tour-bar__dot,
 :root[data-reduce-motion='true'] .city-panel__media-skeleton {
   animation: none !important;
 }
 
 :root[data-reduce-motion='true'] .hud-slot-right,
+:root[data-reduce-motion='true'] .route-card,
 :root[data-reduce-motion='true'] .settings-popover,
 :root[data-reduce-motion='true'] .hud-loading-pill,
 :root[data-reduce-motion='true'] .hud-slot-bottom-center,

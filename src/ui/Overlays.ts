@@ -500,3 +500,187 @@ export class AboutModal {
     this.overlayEl.remove();
   }
 }
+
+export const WHATS_NEW_VERSION = '1.3.0';
+const WHATS_NEW_STORAGE_KEY = 'ro3d_whats_new_seen';
+
+export function hasUnseenWhatsNew(): boolean {
+  try {
+    return window.localStorage.getItem(WHATS_NEW_STORAGE_KEY) !== WHATS_NEW_VERSION;
+  } catch {
+    return false;
+  }
+}
+
+export function markWhatsNewSeen(): void {
+  try {
+    window.localStorage.setItem(WHATS_NEW_STORAGE_KEY, WHATS_NEW_VERSION);
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+interface ReleaseNoteEntry {
+  version: string;
+  title: string;
+  badge?: string;
+  highlights: readonly string[];
+}
+
+const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
+  {
+    version: 'v1.3.0',
+    title: 'Cluj-Napoca 3D, Route Elevation & Auto-Tour',
+    badge: 'LATEST',
+    highlights: [
+      'Cluj-Napoca 3D maquette sculpted from NASA SRTM + OSM: Dealul Cetățuia & zigzag stairs, Someșul Mic & bridges, Cluj Arena, BTarena, Parcul Central & Lacul Chios, Biserica Sf. Mihail & Piața Avram Iancu.',
+      'Modular 3D Route Arc & real Carpathian Elevation Profile chart with live terrain raycasting and interactive 3D ridge scrubber.',
+      'Cinematic Auto-Tour (Tur România) gliding through 7 iconic highlights with pause/next controls.',
+      'Clean Postcard PNG export (zero HUD buttons, editorial corner stamp) and this Release Notes changelog.',
+    ],
+  },
+  {
+    version: 'v1.2.0',
+    title: 'Brașov 3D & Mount Tâmpa',
+    highlights: [
+      'Second full lazy-loaded 3D city sculpted from zoom-12 NASA SRTM + OSM with Mount Tâmpa, glowing BRAȘOV cliff sign, Telecabina Tâmpa, Piața Sfatului, Biserica Neagră, Poarta Ecaterinei & Warthe towers.',
+      'Linked directly to verified 24/7 Piața Sfatului, Ceasu Rău 360°, and Poiana Brașov mountain live streams.',
+    ],
+  },
+  {
+    version: 'v1.1.0',
+    title: 'Museum-Grade 3D București & Sector 6 Resculpt',
+    highlights: [
+      'High-craft architectural rebuild featuring a pierced Arcul de Triumf, stepped Palatul Parlamentului colonnades, Ateneul Român portico & dome, and Dâmbovița bridges.',
+      'Dedicated Sector 6 detail chunk with Parcul Drumul Taberei geodesic domes & walkway bridge, AFI Cotroceni glass atrium, and Politehnica UPB / ETTI.',
+    ],
+  },
+  {
+    version: 'v1.0.0',
+    title: 'RO3D // România Live Launch',
+    highlights: [
+      'Full-viewport 3D NASA SRTM Romania topographic relief with 3-Phase Warm Editorial lighting (Daylight Ceramic, Warm Dusk, Warm Midnight) and per-fragment east-to-west solar terminator.',
+      'Real-time batched Open-Meteo Weather + European AQI, LIVE-only 3D Weather FX, toggleable EMSC Vrancea Seismic layer, and self-healing 24/7 public webcams.',
+    ],
+  },
+];
+
+/**
+ * Editorial Release Notes / What's New modal matching AboutModal's concentric surface system.
+ */
+export class WhatsNewModal {
+  private readonly overlayEl: HTMLDivElement;
+  private open = false;
+  private readonly onCloseCb: () => void;
+
+  constructor(parent: HTMLElement, onClose: () => void) {
+    this.onCloseCb = onClose;
+    this.overlayEl = document.createElement('div');
+    this.overlayEl.className = 'about-backdrop';
+    this.overlayEl.setAttribute('role', 'dialog');
+    this.overlayEl.setAttribute('aria-modal', 'true');
+    this.overlayEl.setAttribute('aria-label', "What's New in RO3D România Live");
+    this.overlayEl.addEventListener('click', (e) => {
+      if (e.target === this.overlayEl) {
+        this.close();
+      }
+    });
+    this.render();
+    parent.append(this.overlayEl);
+  }
+
+  public isOpen(): boolean {
+    return this.open;
+  }
+
+  public toggle(): void {
+    if (this.open) {
+      this.close();
+    } else {
+      this.show();
+    }
+  }
+
+  public show(): void {
+    markWhatsNewSeen();
+    this.open = true;
+    this.overlayEl.classList.add('is-open');
+  }
+
+  public close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.overlayEl.classList.remove('is-open');
+    this.onCloseCb();
+  }
+
+  private render(): void {
+    const modal = document.createElement('article');
+    modal.className = 'about-modal whatsnew-modal';
+
+    const header = document.createElement('div');
+    header.className = 'about-modal__head';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'about-modal__title-wrap';
+    titleWrap.innerHTML = `
+      <span class="about-modal__kicker">RO3D · RELEASE NOTES</span>
+      <h2 class="about-modal__title">What’s New</h2>
+    `;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'city-panel__icon-btn city-panel__close-btn';
+    closeBtn.setAttribute('aria-label', "Close What's New dialog (ESC)");
+    closeBtn.innerHTML = '<span>Close</span><kbd>ESC</kbd>';
+    closeBtn.addEventListener('click', () => this.close());
+
+    header.append(titleWrap, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'about-modal__body whatsnew-modal__body';
+
+    for (const rel of RELEASE_NOTES) {
+      const card = document.createElement('section');
+      card.className = 'whatsnew-entry';
+
+      const headRow = document.createElement('div');
+      headRow.className = 'whatsnew-entry__head';
+
+      const verPill = document.createElement('span');
+      verPill.className = 'whatsnew-entry__version';
+      verPill.textContent = rel.version;
+
+      const titleEl = document.createElement('h3');
+      titleEl.className = 'whatsnew-entry__title';
+      titleEl.textContent = rel.title;
+
+      headRow.append(verPill, titleEl);
+
+      if (rel.badge) {
+        const badge = document.createElement('span');
+        badge.className = 'whatsnew-entry__badge';
+        badge.textContent = rel.badge;
+        headRow.append(badge);
+      }
+
+      const list = document.createElement('ul');
+      list.className = 'whatsnew-entry__list';
+      for (const item of rel.highlights) {
+        const li = document.createElement('li');
+        li.textContent = item;
+        list.append(li);
+      }
+
+      card.append(headRow, list);
+      body.append(card);
+    }
+
+    modal.append(header, body);
+    this.overlayEl.append(modal);
+  }
+
+  public dispose(): void {
+    this.overlayEl.remove();
+  }
+}

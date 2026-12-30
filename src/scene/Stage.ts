@@ -10,6 +10,7 @@ import { CityBeacons } from './CityBeacons';
 import { CityScene, type ProjectedSectorLabel } from './CityScene';
 import { WeatherFX } from './WeatherFX';
 import { SeismicLayer } from './SeismicLayer';
+import { RouteArcLayer, type RouteProfileData } from './RouteArcLayer';
 import { computeSolarState, type SolarState } from './SolarLight';
 import {
   fetchRecentRomaniaEarthquakes,
@@ -41,6 +42,17 @@ const BG_DUSK = new THREE.Color(0x181614);
 const BG_DAY = new THREE.Color(0xf7efe2);
 const INITIAL_BG_HEX = 0x0e1017;
 const FOG_DENSITY = 0.0115;
+
+const TOUR_CITY_IDS = [
+  'bucuresti',
+  'brasov',
+  'cluj-napoca',
+  'sibiu',
+  'transfagarasan',
+  'timisoara',
+  'constanta',
+] as const;
+const TOUR_DWELL_MS = 6500;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
@@ -82,6 +94,21 @@ export interface LoadingProgressState {
   percent: number;
 }
 
+export interface TourState {
+  active: boolean;
+  paused: boolean;
+  index: number;
+  total: number;
+  cityName: string;
+  region: string;
+}
+
+export interface PostcardMeta {
+  title: string;
+  subtitle: string;
+  slug?: string;
+}
+
 export interface StageCallbacks {
   onModeChange?: (mode: SceneMode, cityConfig: City3DConfig | null) => void;
   onCitySubViewChange?: (subView: CitySubView) => void;
@@ -95,6 +122,8 @@ export interface StageCallbacks {
   onCityLodFrame?: (lod: CityLodHudState) => void;
   onSolarChange?: (solar: SolarState) => void;
   onWeatherLoaded?: (weatherMap: ReadonlyMap<string, CityWeather>) => void;
+  onRouteChange?: (profile: RouteProfileData | null) => void;
+  onTourStateChange?: (state: TourState) => void;
   onMoodOverrideReset?: () => void;
   onAudioFlyIn?: () => void;
   onAudioZoomOut?: () => void;
@@ -137,9 +166,15 @@ export class Stage {
   private cityBeacons: CityBeacons | null = null;
   private weatherFX: WeatherFX | null = null;
   private seismicLayer: SeismicLayer | null = null;
+  private routeArcLayer: RouteArcLayer | null = null;
   private seismicLoaded = false;
   private seismicEnabled = false;
   private weatherMap: ReadonlyMap<string, CityWeather> = new Map();
+
+  private tourActive = false;
+  private tourPaused = false;
+  private tourIndex = 0;
+  private tourTimerId: number | null = null;
 
   private activeCityScene: CityScene | null = null;
   private mode: SceneMode = 'country';
@@ -300,6 +335,11 @@ export class Stage {
     if (this.seismicEnabled) {
       this.ensureSeismicLoaded();
     }
+
+    this.routeArcLayer = new RouteArcLayer(terrainMesh);
+    this.routeArcLayer.setReducedMotion(this.reducedMotion);
+    this.scene.add(this.routeArcLayer.group);
+    this.registerCountryLayer(this.routeArcLayer);
 
     this.applySolarState(this.solarState);
     this.callbacks.onLoadingProgress?.({
@@ -467,6 +507,7 @@ export class Stage {
     this.cameraController.setReducedMotion(enabled);
     this.cityBeacons?.setReducedMotion(enabled);
     this.seismicLayer?.setReducedMotion(enabled);
+    this.routeArcLayer?.setReducedMotion(enabled);
     for (const cs of this.cityScenes.values()) {
       cs.setReducedMotion(enabled);
     }
@@ -508,6 +549,7 @@ export class Stage {
     this.weatherFX?.setLiveMode(solar.isLive);
     this.weatherFX?.setSolarState(solar);
     this.seismicLayer?.setSolarState(solar);
+    this.routeArcLayer?.setSolarState(solar);
 
     for (const cs of this.cityScenes.values()) {
       cs.setFogColor(this.sceneBgColor);
@@ -590,6 +632,9 @@ export class Stage {
 
   public selectCountryCity(cityId: string): void {
     if (this.isTransitioning) return;
+    if (this.tourActive) {
+      this.stopTour(false);
+    }
     if (!this.cityBeacons) {
       this.pendingCityId = cityId;
       return;
@@ -629,21 +674,242 @@ export class Stage {
     void this.cameraController.flyTo(cameraPos, targetPos, 1100);
   }
 
-  /** Random Teleport: smoothly flies to a random Romanian city (respecting Live 24/7 Only filter) */
-  public randomTeleport(): void {
-    if (this.isTransitioning) return;
-    const candidates = ROMANIAN_CITIES.filter((c) => {
-      if (c.id === this.selectedCityId) return false;
-      if (this.live247Only) return hasVerifiedLive247Stream(c.id);
-      return !c.has3DCity;
-    });
-    if (candidates.length === 0) return;
-    const picked = candidates[Math.floor(Math.random() * candidates.length)];
-    if (this.mode === 'city') {
-      void this.exitToCountry(picked.id);
-    } else {
-      this.selectCountryCity(picked.id);
+  public getSelectedCountryCityId(): string | null {
+    return this.mode === 'country' ? this.selectedCityId : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MODULAR 3D ROUTE ARC & CARPATHIAN ELEVATION PROFILE
+  // ---------------------------------------------------------------------------
+  public setRoute(fromCityId: string, toCityId: string): RouteProfileData | null {
+    if (this.isTransitioning || this.mode !== 'country' || !this.routeArcLayer) return null;
+    const fromCity = ROMANIAN_CITIES.find((c) => c.id === fromCityId);
+    const toCity = ROMANIAN_CITIES.find((c) => c.id === toCityId);
+    if (!fromCity || !toCity || fromCity.id === toCity.id) return null;
+
+    if (this.tourActive) {
+      this.stopTour(false);
     }
+
+    const profile = this.routeArcLayer.setRoute(fromCity, toCity);
+    this.routeArcLayer.setSolarState(this.solarState);
+    this.callbacks.onRouteChange?.(profile);
+
+    // Frame the midpoint of the route gracefully so the full Carpathian arc & ridges stand out
+    const first = profile.samples[0].position;
+    const last = profile.samples[profile.samples.length - 1].position;
+    const mid = new THREE.Vector3().addVectors(first, last).multiplyScalar(0.5);
+    const span = Math.max(2.4, first.distanceTo(last));
+    const camPos = new THREE.Vector3(
+      mid.x + 0.35,
+      Math.max(5.2, span * 0.92 + 2.2),
+      mid.z + Math.max(5.6, span * 1.05 + 2.4),
+    );
+    const lookTarget = new THREE.Vector3(mid.x, Math.max(0.25, mid.y + 0.15), mid.z);
+    this.callbacks.onAudioFlyIn?.();
+    void this.cameraController.flyTo(camPos, lookTarget, 950);
+
+    return profile;
+  }
+
+  public clearRoute(): void {
+    if (!this.routeArcLayer?.isActive()) return;
+    this.routeArcLayer.clearRoute();
+    this.callbacks.onRouteChange?.(null);
+  }
+
+  public setRouteHoverRatio(t: number | null): void {
+    this.routeArcLayer?.setHoverRatio(t);
+  }
+
+  public isRouteActive(): boolean {
+    return this.routeArcLayer?.isActive() ?? false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // CINEMATIC AUTO-TOUR (`Tur România`)
+  // ---------------------------------------------------------------------------
+  public isTourActive(): boolean {
+    return this.tourActive;
+  }
+
+  public startTour(): void {
+    if (this.isTransitioning || this.mode !== 'country' || !this.cityBeacons) return;
+    if (this.isRouteActive()) {
+      this.clearRoute();
+    }
+    this.tourActive = true;
+    this.tourPaused = false;
+    this.tourIndex = 0;
+    this.selectedCityId = null;
+    this.callbacks.onSelectCityChange?.(null, undefined);
+    this.flyToTourStop(this.tourIndex);
+  }
+
+  public toggleTourPause(): void {
+    if (!this.tourActive) return;
+    this.tourPaused = !this.tourPaused;
+    if (this.tourPaused) {
+      this.clearTourTimer();
+    } else {
+      this.scheduleNextTourStop();
+    }
+    this.emitTourState();
+  }
+
+  public nextTourStop(): void {
+    if (!this.tourActive) return;
+    this.tourIndex = (this.tourIndex + 1) % TOUR_CITY_IDS.length;
+    this.flyToTourStop(this.tourIndex);
+  }
+
+  public stopTour(resetCamera = false): void {
+    if (!this.tourActive) return;
+    this.clearTourTimer();
+    this.tourActive = false;
+    this.tourPaused = false;
+    this.cityBeacons?.setSelected(-1);
+    this.emitTourState();
+    if (resetCamera && this.mode === 'country') {
+      void this.cameraController.resetOverview(950);
+    }
+  }
+
+  private clearTourTimer(): void {
+    if (this.tourTimerId !== null) {
+      window.clearTimeout(this.tourTimerId);
+      this.tourTimerId = null;
+    }
+  }
+
+  private scheduleNextTourStop(): void {
+    this.clearTourTimer();
+    if (!this.tourActive || this.tourPaused || this.isDisposed) return;
+    this.tourTimerId = window.setTimeout(() => {
+      if (!this.tourActive || this.tourPaused || this.isDisposed || this.mode !== 'country') {
+        return;
+      }
+      this.tourIndex = (this.tourIndex + 1) % TOUR_CITY_IDS.length;
+      this.flyToTourStop(this.tourIndex);
+    }, TOUR_DWELL_MS);
+  }
+
+  private flyToTourStop(index: number): void {
+    if (!this.cityBeacons || this.mode !== 'country') return;
+    const cityId = TOUR_CITY_IDS[index % TOUR_CITY_IDS.length];
+    const rec = this.cityBeacons.getRecordById(cityId);
+    if (!rec) return;
+
+    this.cityBeacons.setSelected(rec.index);
+    this.emitTourState();
+
+    const offset = rec.city.cameraOffset ?? { x: 0.75, y: 2.35, z: 3.1 };
+    const targetPos = new THREE.Vector3(rec.position.x, rec.position.y + 0.14, rec.position.z);
+    const cameraPos = new THREE.Vector3(
+      rec.position.x + offset.x * 1.18,
+      rec.position.y + offset.y * 1.15,
+      rec.position.z + offset.z * 1.18,
+    );
+    const durationMs = this.reducedMotion ? 180 : 1250;
+    this.callbacks.onAudioFlyIn?.();
+    void this.cameraController.flyTo(cameraPos, targetPos, durationMs);
+    if (!this.tourPaused) {
+      this.scheduleNextTourStop();
+    }
+  }
+
+  private emitTourState(): void {
+    const cityId = TOUR_CITY_IDS[this.tourIndex % TOUR_CITY_IDS.length];
+    const city = ROMANIAN_CITIES.find((c) => c.id === cityId);
+    this.callbacks.onTourStateChange?.({
+      active: this.tourActive,
+      paused: this.tourPaused,
+      index: this.tourIndex,
+      total: TOUR_CITY_IDS.length,
+      cityName: city?.name ?? 'România',
+      region: city?.region ?? '',
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // CLEAN POSTCARD PNG EXPORT (Synchronous single-frame render, zero FPS cost)
+  // ---------------------------------------------------------------------------
+  public capturePostcardPng(meta: PostcardMeta): boolean {
+    if (this.isDisposed) return false;
+    // Render one fresh frame synchronously right before reading the WebGL canvas
+    this.renderFrame();
+
+    const src = this.renderer.domElement;
+    const width = src.width;
+    const height = src.height;
+    if (width <= 0 || height <= 0) return false;
+
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return false;
+
+    ctx.drawImage(src, 0, 0, width, height);
+
+    const scale = Math.max(1, Math.min(2.2, width / 1100));
+    const isDay = this.solarState.hudTheme === 'day';
+
+    // Subtle corner scrim behind editorial stamp so text is effortless to read without boxing
+    const scrimH = Math.round(148 * scale);
+    const grad = ctx.createLinearGradient(0, height - scrimH, 0, height);
+    if (isDay) {
+      grad.addColorStop(0, 'rgba(244, 240, 232, 0)');
+      grad.addColorStop(1, 'rgba(244, 240, 232, 0.78)');
+    } else {
+      grad.addColorStop(0, 'rgba(14, 16, 23, 0)');
+      grad.addColorStop(1, 'rgba(14, 16, 23, 0.76)');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, height - scrimH, width, scrimH);
+
+    const padX = Math.round(32 * scale);
+    const padY = Math.round(28 * scale);
+    const textPrimary = isDay ? '#1E1C1A' : '#F3EEE6';
+    const textMuted = isDay ? 'rgba(46, 42, 38, 0.74)' : 'rgba(226, 218, 206, 0.76)';
+    const accent = isDay ? '#D97757' : '#E6B87A';
+
+    ctx.textBaseline = 'alphabetic';
+
+    // Kicker line
+    ctx.font = `600 ${Math.round(10.5 * scale)}px "JetBrains Mono", monospace`;
+    ctx.fillStyle = accent;
+    ctx.fillText('RO3D · ROMÂNIA LIVE', padX, height - padY - Math.round(44 * scale));
+
+    // Active view title
+    ctx.font = `600 ${Math.round(24 * scale)}px "Newsreader", Georgia, serif`;
+    ctx.fillStyle = textPrimary;
+    ctx.fillText(meta.title, padX, height - padY - Math.round(16 * scale));
+
+    // Subtitle + attribution line
+    ctx.font = `500 ${Math.round(11 * scale)}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = textMuted;
+    ctx.fillText(
+      `${meta.subtitle}  ·  ro3d-romania.cloud.run  ·  Crafted by gogomarco`,
+      padX,
+      height - padY,
+    );
+
+    const slug = (meta.slug ?? meta.title)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    const dataUrl = out.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `ro3d-romania-live-${slug || 'view'}.png`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    return true;
   }
 
   public async enter3DCity(city: RomanianCity, updateHash = true): Promise<void> {
@@ -658,6 +924,8 @@ export class Stage {
 
     this.isTransitioning = true;
     this.clearHoverState();
+    this.clearRoute();
+    this.stopTour(false);
     this.callbacks.onAudioCityEnter?.();
 
     this.selectedCityId = city.id;
@@ -989,6 +1257,8 @@ export class Stage {
       this.handleCityBackStep(false);
       return;
     }
+    this.clearRoute();
+    this.stopTour(false);
     const hadSelection = this.selectedCityId !== null;
     this.selectedCityId = null;
     this.cityBeacons?.setSelected(-1);
@@ -1053,6 +1323,9 @@ export class Stage {
 
   private handlePointerDown(event: PointerEvent): void {
     this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    if (this.tourActive) {
+      this.stopTour(false);
+    }
   }
 
   private handlePointerUp(event: PointerEvent): void {
@@ -1306,6 +1579,16 @@ export class Stage {
     }
   }
 
+  private renderFrame(): void {
+    // Bypass EffectComposer completely whenever bloom is disabled or effectively 0 (mobile + Daylight Ceramic)
+    // so rendering goes directly to the native WebGL canvas with zero offscreen FBO issues.
+    if (!this.bloomPass.enabled || this.bloomPass.strength <= 0.005) {
+      this.renderer.render(this.scene, this.cameraController.camera);
+    } else {
+      this.composer.render();
+    }
+  }
+
   private tick = (nowMs: number): void => {
     if (this.isDisposed) return;
     this.animationFrameId = window.requestAnimationFrame(this.tick);
@@ -1350,13 +1633,7 @@ export class Stage {
       this.emitTooltipPosition();
     }
 
-    // Bypass EffectComposer completely whenever bloom is disabled or effectively 0 (mobile + Daylight Ceramic)
-    // so rendering goes directly to the native WebGL canvas with zero offscreen FBO issues.
-    if (!this.bloomPass.enabled || this.bloomPass.strength <= 0.005) {
-      this.renderer.render(this.scene, this.cameraController.camera);
-    } else {
-      this.composer.render();
-    }
+    this.renderFrame();
   };
 
   private handleResize(): void {
@@ -1394,6 +1671,7 @@ export class Stage {
       window.clearInterval(this.liveClockTimerId);
       this.liveClockTimerId = null;
     }
+    this.clearTourTimer();
 
     window.removeEventListener('resize', this.onResizeBound);
     window.removeEventListener('hashchange', this.onHashChangeBound);

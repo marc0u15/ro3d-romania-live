@@ -116,6 +116,12 @@ function bootstrap(): void {
       onWeatherLoaded: (weatherMap) => {
         hud?.setWeatherMap(weatherMap);
       },
+      onRouteChange: (profile) => {
+        hud?.setRouteProfile(profile);
+      },
+      onTourStateChange: (tourState) => {
+        hud?.setTourState(tourState);
+      },
       onMoodOverrideReset: () => {
         if (settings.moodOverride !== 'auto') {
           settings = { ...settings, moodOverride: 'auto' };
@@ -181,6 +187,39 @@ function bootstrap(): void {
     onToggleLive247Only: (enabled) => {
       stage.setLive247Only(enabled);
     },
+    onToggleRoute: (enabled) => {
+      if (enabled) {
+        const selected = stage.getSelectedCountryCityId();
+        const fromId = selected ?? 'bucuresti';
+        const toId = fromId === 'cluj-napoca' ? 'bucuresti' : 'cluj-napoca';
+        stage.setRoute(fromId, toId);
+      } else {
+        stage.clearRoute();
+      }
+    },
+    onSelectRoute: (fromId, toId) => {
+      stage.setRoute(fromId, toId);
+    },
+    onHoverRouteRatio: (t) => {
+      stage.setRouteHoverRatio(t);
+    },
+    onToggleTour: () => {
+      if (stage.isTourActive()) {
+        stage.stopTour(true);
+      } else {
+        stage.startTour();
+      }
+    },
+    onTourTogglePause: () => {
+      stage.toggleTourPause();
+    },
+    onTourNext: () => {
+      stage.nextTourStop();
+    },
+    onTourStop: () => {
+      stage.stopTour(true);
+    },
+    onCapturePostcard: (meta) => stage.capturePostcardPng(meta),
     onEnter3DCity: (cityId) => {
       stage.enter3DCityById(cityId);
     },
@@ -216,9 +255,6 @@ function bootstrap(): void {
     },
     onSelectTap: () => {
       sound.playSelectTap();
-    },
-    onRandomTeleport: () => {
-      stage.randomTeleport();
     },
     onResetOverview: () => {
       stage.resetOverview();
